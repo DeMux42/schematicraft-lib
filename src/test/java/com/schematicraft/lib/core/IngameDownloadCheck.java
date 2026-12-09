@@ -13,7 +13,6 @@ public final class IngameDownloadCheck {
     private static int checks;
 
     public static void main(String[] args) {
-        // The release, only when the game's name has the release shape.
         eq("1.21.1", IngameDownload.release("1.21.1"));
         eq("26.3", IngameDownload.release(" 26.3 "));
         eq("1.12.2", IngameDownload.release("1.12.2"));
@@ -22,7 +21,6 @@ public final class IngameDownloadCheck {
         eq(null, IngameDownload.release("1.21.1 Forge"));
         eq(null, IngameDownload.release(null));
 
-        // The query: the target as today, plus the release and the question.
         eq("format=json&targetEditor=BuildingGadgets&targetVersion=1.21.1&confirm=true",
                 IngameDownload.query("json", "BuildingGadgets", "1.21.1", null, true));
         eq("format=nbt&targetEditor=Create",
@@ -30,7 +28,6 @@ public final class IngameDownloadCheck {
         eq("format=json&targetEditor=BuildingGadgets&targetVersion=1.21.1&paletteId=p%26q",
                 IngameDownload.query("json", "BuildingGadgets", "1.21.1", "p&q", false));
 
-        // The server's question, as it sends it.
         String body = """
                 {"statusCode":409,"error":"CONFIRM_LOSS",
                  "message":"Some of this build does not carry over.",
@@ -43,11 +40,9 @@ public final class IngameDownloadCheck {
         IngameDownload.Loss loss = IngameDownload.parseConfirmLoss(409, body);
         eq(List.of("block_entities", "entities"), Objects.requireNonNull(loss).lost());
         eq(List.of("Block data not kept", "Entities not kept"), loss.lostLines());
-        // Formatting codes and line breaks gone, empty ones skipped, four at most.
         eq(List.of("Building Gadgets 2 cannot store block data. Such as chests.", "b", "c", "d"),
                 loss.messages());
 
-        // Anything else is not a question.
         String pending = "{\"statusCode\":409,\"error\":\"ANALYSIS_PENDING\",\"retryable\":true}";
         eq(null, IngameDownload.parseConfirmLoss(409, pending));
         eq(null, IngameDownload.parseConfirmLoss(402, body));
@@ -58,13 +53,11 @@ public final class IngameDownloadCheck {
         eq("Download quota exceeded.", IngameDownload.failure(402, ""));
         eq("HTTP 500: Internal error", IngameDownload.failure(500, "Internal\n  error"));
 
-        // Found through the futures that wrap it.
         IngameDownload.Loss wrapped = IngameDownload.lossOf(new CompletionException(
                 new RuntimeException(new IngameDownload.ConfirmLoss(loss))));
         eq(loss, wrapped);
         eq(null, IngameDownload.lossOf(new CompletionException(new RuntimeException("x"))));
 
-        // Capped, and marked as cut.
         eq("abcdefg...", IngameDownload.plain("abcdefghijklmnop", 10));
 
         System.out.println("IngameDownloadCheck: " + checks + " checks passed");

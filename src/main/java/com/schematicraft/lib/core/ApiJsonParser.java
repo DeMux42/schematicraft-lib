@@ -68,7 +68,7 @@ public class ApiJsonParser {
                         ownerName(r),
                         str(r, "thumbnailUrl"),
                         intVal(r, "downloads"),
-                        true, // search only returns published schematics
+                        true,
                         intVal(r, "blockCount"),
                         dim(r, "width"), dim(r, "height"), dim(r, "length")));
             }
@@ -80,7 +80,6 @@ public class ApiJsonParser {
                 intVal(root, "total"));
     }
 
-    /** Owner username from the nested owner object, when present. */
     private static String ownerName(JsonObject obj) {
         if (obj.has("owner") && obj.get("owner").isJsonObject()) {
             return str(obj.getAsJsonObject("owner"), "username");
@@ -113,7 +112,6 @@ public class ApiJsonParser {
                 dim(obj, "width"), dim(obj, "height"), dim(obj, "length"));
     }
 
-    /** Reads a dimension out of the nested "dimensions" object. */
     private static int dim(JsonObject obj, String key) {
         if (obj.has("dimensions") && obj.get("dimensions").isJsonObject()) {
             return intVal(obj.getAsJsonObject("dimensions"), key);
@@ -138,13 +136,10 @@ public class ApiJsonParser {
 
     public record LibraryData(List<BundleEntry> bundles, List<SchematicEntry> unbundled) {}
 
-    // --- Palette parsing ---
-
     public static List<PaletteEntry> parsePalettes(String json) {
         List<PaletteEntry> palettes = new ArrayList<>();
         JsonElement root = JsonParser.parseString(json);
 
-        // Handle both array response and object-with-array response
         JsonArray arr;
         if (root.isJsonArray()) {
             arr = root.getAsJsonArray();

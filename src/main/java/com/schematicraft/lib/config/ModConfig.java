@@ -42,11 +42,6 @@ public class ModConfig {
     private static String serverUrl = DEFAULT_SERVER_URL;
     private static boolean allowInsecureLocalhost = false;
 
-    /**
-     * Optional extra hosts permitted to serve thumbnail images. Empty by
-     * default, which permits any public HTTPS host. Set
-     * {@code media_hosts=cdn.example.com,images.example.com} to restrict it.
-     */
     private static Set<String> mediaHosts = Collections.emptySet();
 
     public static void init() {
@@ -156,11 +151,6 @@ public class ModConfig {
         }
     }
 
-    /**
-     * Accept only endpoints safe to send a bearer credential to.
-     * Falls back to the default endpoint instead of failing closed to an
-     * unusable state, and logs the host so the user can see the rejection.
-     */
     private static String sanitizeServerUrl(String candidate) {
         if (candidate == null || candidate.isBlank()) {
             return DEFAULT_SERVER_URL;

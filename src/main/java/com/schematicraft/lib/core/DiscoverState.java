@@ -21,10 +21,8 @@ public class DiscoverState {
 
     private DiscoverState() {}
 
-    /** Results accumulated across pages for the current query. */
     private final List<SchematicEntry> results = new ArrayList<>();
 
-    /** The query these results belong to. Empty means the browse feed. */
     private String query = "";
 
     private int page = 0;
@@ -34,7 +32,6 @@ public class DiscoverState {
     private boolean loading = false;
     private String error = null;
 
-    /** True once a fetch has completed for the current query. */
     private boolean loaded = false;
 
     public List<SchematicEntry> getResults() {
