@@ -27,11 +27,9 @@ import java.util.regex.Pattern;
 public final class IngameDownload {
     private IngameDownload() {}
 
-    /** A release as the server reads one: 1.x[.y], or a year release such as 26.3. */
     private static final Pattern RELEASE =
             Pattern.compile("^(1\\.\\d{1,2}(\\.\\d{1,2})?|[2-9]\\d\\.\\d{1,2}(\\.\\d{1,2})?)$");
 
-    /** The website's words for each facet the confirm step names. */
     private static final Map<String, String> FACETS = Map.of(
             "blocks", "Blocks",
             "blocks.modded", "Modded blocks",

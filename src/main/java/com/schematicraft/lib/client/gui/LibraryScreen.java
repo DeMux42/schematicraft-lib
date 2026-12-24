@@ -38,7 +38,6 @@ import java.util.List;
 public class LibraryScreen extends Screen implements SchematicraftScreen {
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    // --- Layout constants ---
     private static final int COLS = 8;
     private static final int TAB_BAR_H = 20;
     private static final int TAB_Y_OFFSET = 3;
@@ -67,89 +66,62 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     private static final int BTN_Y_OFFSET = 40;
     private static final int TARGET_INFO_MARGIN = 140;
     private static final int TARGET_ICON_SIZE = 16;
-    /** Space between a device icon and the slot it writes into. */
     private static final int TARGET_SLOT_GAP = 9;
     private static final String PLUS_LABEL = "+";
     private static final int SEARCH_DEBOUNCE_MS = 150;
     private static final int DOUBLE_CLICK_MS = 400;
 
-    // --- Computed layout (set in init) ---
     private int gridTop;
     private int gridBottom;
     private int gridHeight;
     private int gridWidth;
-    private int tileSize;    // tile width (also used for column spacing)
-    private int tileThumbH;  // thumbnail height (16:9 aspect ratio)
-    private int tileTotalH;  // thumbnail + name label
+    private int tileSize;
+    private int tileThumbH;
+    private int tileTotalH;
     private int maxScroll;
     private int btnY;
 
-    // State (persists across init calls / resizes)
     private final GridState gridState = new GridState();
     private final EditorJourney journey;
     private final TargetDevice targetDevice;
 
-    // Widgets
     private EditBox searchField;
 
-    // Search debounce
     private long lastSearchKeystroke = 0;
     private String pendingSearchText = null;
 
-    // Double-click detection
     private long lastClickTime = 0;
     private int lastClickIndex = -1;
 
-    // Camera mode round-trip (static to survive screen close/reopen)
     private static boolean pendingCameraReopen = false;
     private static List<Path> pendingCameraImages = null;
     private static String pendingCameraSchematicId = null;
     private static String pendingCameraSchematicTitle = null;
     private static EditorJourney pendingCameraJourney = null;
 
-    // Tooltip state (collected during render, drawn last)
     private List<Component> pendingTooltip = null;
     private int tooltipX, tooltipY;
 
-    // Bounds of the "+" tab, computed during render so clicks match what is drawn.
     private int plusTabX = -1;
     private int plusTabW = 0;
 
-    /**
-     * Bundle tab bounds, recorded during render.
-     *
-     * The bundle tabs start after the scope tabs and a divider, and their widths
-     * depend on bundle names, so recomputing the layout in the click handler drifts
-     * from what is on screen. Index 0 is the "All" tab, index n+1 is pinned tab n.
-     */
     private final List<int[]> bundleTabBounds = new ArrayList<>();
 
-    /** True once the grid has been populated from the current loaded library. */
     private boolean gridSynced = false;
 
-    // Scope tab bounds, recorded during render so clicks match what is drawn.
     private int discoverTabX = -1, discoverTabW = 0;
     private int libraryTabX = -1, libraryTabW = 0;
 
-    // Discover search executor state.
-    /** Idle time before an unsubmitted query fires, long enough not to spam. */
     private static final int DISCOVER_DEBOUNCE_MS = 650;
     private static final int DISCOVER_MIN_QUERY = 2;
     private String discoverPendingQuery = null;
     private long discoverLastKeystroke = 0;
-    /** Query currently in flight, used to coalesce rather than queue requests. */
     private String discoverInFlight = null;
-    /** Newest query typed while a request was in flight. */
     private String discoverQueued = null;
-    /** True once the grid has been populated from the current discover results. */
     private boolean discoverSynced = false;
 
-    // Preview expand overlay
     private boolean previewExpanded = false;
 
-    // Tab-cycled focus on the bottom action buttons, for keyboard-only access.
-    // Unlike the old search focus, this state is always drawn as a focus ring,
-    // so it is never invisible to the user.
     private static final int ACTION_NONE = -1;
     private static final int ACTION_LOAD = 0;
     private static final int ACTION_UPLOAD = 1;
@@ -157,7 +129,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     private static final int ACTION_PALETTE = 3;
     private int actionFocus = ACTION_NONE;
 
-    // Suppress the first charTyped after opening (keybind char leaks into search)
     private boolean suppressNextChar = true;
 
     public LibraryScreen(EditorJourney journey) {
@@ -171,15 +142,10 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         this(EditorJourney.resolveHeld());
     }
 
-    // --------------------------------------------------
-    // Lifecycle
-    // --------------------------------------------------
-
     @Override
     protected void init() {
         super.init();
 
-        // Compute layout from screen dimensions
         gridTop = TAB_BAR_H + SEARCH_BAR_H;
         gridBottom = this.height - BOTTOM_BAR_H - STATUS_BAR_H;
         gridHeight = gridBottom - gridTop;
@@ -189,9 +155,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         tileTotalH = tileThumbH + TILE_NAME_H;
         btnY = gridBottom + BTN_Y_OFFSET;
 
-        // Search field. Permanently focused and cannot lose focus: typing always
-        // filters, and arrows/Enter always drive the grid. There is deliberately
-        // no focus mode to switch, so no keystroke ever changes meaning.
         searchField = new EditBox(this.font, GRID_PADDING, TAB_BAR_H + 2,
                 this.width - GRID_PADDING * 2, SEARCH_FIELD_H, Component.literal(""));
         searchField.setMaxLength(100);
@@ -199,8 +162,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         searchField.setValue(gridState.getSearchText());
         searchField.setResponder(text -> {
             if (gridState.isDiscover()) {
-                // Server query, so only note the keystroke; tickDiscover decides
-                // when to actually send it.
                 discoverPendingQuery = text;
                 discoverLastKeystroke = System.currentTimeMillis();
             } else {
@@ -216,7 +177,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         this.addRenderableWidget(searchField);
         this.setInitialFocus(searchField);
 
-        // Load library on first open
         if (!LibraryState.get().isLibraryLoaded()
                 && !LibraryState.get().isLibraryLoading()
                 && ModConfig.hasApiKey()) {
@@ -228,13 +188,11 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
 
         recomputeMaxScroll();
 
-        // Camera mode round-trip restore
         if (pendingCameraReopen) {
             pendingCameraReopen = false;
             setStatus("Screenshots captured", GuiColors.SUCCESS, 3000);
         }
 
-        // A message handed over by another screen, e.g. a finished upload.
         if (handoffStatus != null) {
             setStatus(handoffStatus, handoffStatusColor, handoffStatusDurationMs);
             handoffStatus = null;
@@ -243,7 +201,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         }
     }
 
-    // Status handed to this screen by another screen that is closing itself.
     private static String handoffStatus = null;
     private static int handoffStatusColor = GuiColors.SUCCESS;
     private static int handoffStatusDurationMs = 4000;
@@ -264,22 +221,17 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     public void tick() {
         super.tick();
 
-        // The library is kept in step in both scopes: the bundle tabs and their
-        // hotkeys are visible from Discover, so they must not be empty there.
         syncWithLibraryState();
 
         if (gridState.isDiscover()) {
             tickDiscover();
         } else {
-            // Search debounce. Local filtering only, so this can be aggressive.
             if (pendingSearchText != null
                     && System.currentTimeMillis() - lastSearchKeystroke > SEARCH_DEBOUNCE_MS) {
                 gridState.setSearchText(pendingSearchText);
                 pendingSearchText = null;
                 recomputeMaxScroll();
 
-                // Auto-select the first result so Enter loads immediately after
-                // typing, with no arrow press needed.
                 if (gridState.getSchematicCount() > 0) {
                     gridState.setSelectedIndex(0);
                     gridState.setScrollOffset(0);
@@ -292,18 +244,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         gridState.tickStatus();
     }
 
-    /**
-     * Keeps the grid in step with the shared library state.
-     *
-     * The grid used to be populated only in {@link #init()}, which broke whenever
-     * this screen opened while a load was already in flight: the load had been
-     * started elsewhere, so init saw "not loaded, already loading", did nothing,
-     * and no one told the grid when the data arrived. Opening the library right
-     * after an upload refresh landed in exactly that gap and showed an empty grid.
-     *
-     * Polling here means the grid recovers no matter who started the load or when
-     * it finishes, and it also picks up a stale library by kicking a fresh load.
-     */
     private void syncWithLibraryState() {
         LibraryState state = LibraryState.get();
 
@@ -316,45 +256,30 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             return;
         }
 
-        // Not loaded: make sure something is actually fetching it.
         gridSynced = false;
         if (!state.isLibraryLoading() && ModConfig.hasApiKey()) {
             loadLibrary();
         }
     }
 
-    /**
-     * Drives the discover feed: first load, debounced querying, and syncing
-     * results into the grid.
-     *
-     * Typing stays instant in the text box; only the request is throttled. A query
-     * fires on Enter, or once typing has been idle for a moment. While a request
-     * is in flight, newer queries replace each other instead of queueing, so a
-     * burst of typing costs one extra request rather than one per keystroke.
-     */
     private void tickDiscover() {
         DiscoverState discover = DiscoverState.get();
 
-        // First open: fill the feed with popular public schematics.
         if (!discover.isLoaded() && !discover.isLoading()
                 && discover.getError() == null && ModConfig.hasApiKey()) {
             fetchDiscover("", 1);
             return;
         }
 
-        // Debounced query submission.
         if (discoverPendingQuery != null
                 && System.currentTimeMillis() - discoverLastKeystroke > DISCOVER_DEBOUNCE_MS) {
             String q = discoverPendingQuery.trim();
             discoverPendingQuery = null;
-            // Treat a too-short query as a request to browse again, so clearing
-            // the box returns to the feed instead of stranding the user.
             if (q.length() >= DISCOVER_MIN_QUERY || q.isEmpty()) {
                 submitDiscoverQuery(q);
             }
         }
 
-        // Sync results into the grid when a fetch lands.
         if (!discover.isLoading()) {
             if (!discoverSynced) {
                 discoverSynced = true;
@@ -364,7 +289,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                     gridState.setSelectedIndex(0);
                 }
             }
-            // A query typed while the last request was running.
             if (discoverQueued != null) {
                 String q = discoverQueued;
                 discoverQueued = null;
@@ -373,12 +297,11 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         }
     }
 
-    /** Runs a query now, or defers it if a request is already in flight. */
     private void submitDiscoverQuery(String query) {
         if (query.equals(DiscoverState.get().getQuery())
                 && DiscoverState.get().isLoaded()
                 && DiscoverState.get().getError() == null) {
-            return; // Already showing these results.
+            return;
         }
         if (discoverInFlight != null) {
             discoverQueued = query;
@@ -389,7 +312,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         fetchDiscover(query, 1);
     }
 
-    /** Fetches one page of public schematics. */
     private void fetchDiscover(String query, int page) {
         if (!ModConfig.hasApiKey()) return;
 
@@ -402,8 +324,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                     GuiColors.INFO, 0);
         }
 
-        // Empty query browses by popularity, which is what makes the first open
-        // useful. A real query is ordered by relevance instead.
         String sort = query.isEmpty() ? "popular" : null;
 
         SchematiCraftAPIWrapper.get().searchPublic(query, page, sort)
@@ -423,7 +343,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                     Minecraft.getInstance().execute(() -> {
                         discoverInFlight = null;
                         String msg = SchematiCraftAPIWrapper.rootMessage(ex);
-                        // Rate limiting is expected if someone hammers search.
                         if (msg.contains("429")) {
                             msg = "Too many searches, wait a moment";
                         }
@@ -435,13 +354,11 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                 });
     }
 
-    /** Loads the next page when the user scrolls to the end of the feed. */
     private void maybeLoadMoreDiscover() {
         DiscoverState discover = DiscoverState.get();
         if (!gridState.isDiscover() || discover.isLoading() || !discover.hasMore()) return;
         if (discoverInFlight != null) return;
 
-        // Within one row of the bottom.
         if (gridState.getScrollOffset() >= maxScroll - tileTotalH) {
             fetchDiscover(discover.getQuery(), discover.getPage() + 1);
         }
@@ -457,44 +374,31 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         journey.returnToOrigin();
     }
 
-    // --------------------------------------------------
-    // Rendering
-    // --------------------------------------------------
-
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         pendingTooltip = null;
 
-        // Background
         graphics.fill(0, 0, this.width, this.height, GuiColors.SCREEN_BG);
 
-        // Bundle tab bar
         renderTabBar(graphics, mouseX, mouseY);
 
-        // Search field rendered by super (it's a widget)
         super.render(graphics, mouseX, mouseY, partialTick);
 
-        // Tile grid (clipped)
         renderGrid(graphics, mouseX, mouseY);
 
-        // Bottom bar
         renderBottomBar(graphics, mouseX, mouseY);
 
-        // Status bar
         renderStatusBar(graphics);
 
-        // Tooltips drawn last (on top of everything)
         if (pendingTooltip != null && !previewExpanded) {
             graphics.renderComponentTooltip(this.font, pendingTooltip, tooltipX, tooltipY);
         }
 
-        // Preview expand overlay (on top of everything)
         renderPreviewOverlay(graphics, mouseX, mouseY);
     }
 
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        // Skip default dirt background
     }
 
     private void renderTabBar(GuiGraphics graphics, int mouseX, int mouseY) {
@@ -503,23 +407,16 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
 
         int x = GRID_PADDING;
 
-        // Scope tabs first. These are the primary split: other people's
-        // schematics versus your own, never mixed in one list.
         x = renderScopeTab(graphics, x, GridState.Scope.DISCOVER, "Discover", mouseX, mouseY);
         x = renderScopeTab(graphics, x, GridState.Scope.MY_LIBRARY, "My Library", mouseX, mouseY);
 
-        // Divider between scope tabs and the library's bundle tabs.
         graphics.fill(x, TAB_Y_OFFSET + 2, x + 1, TAB_Y_OFFSET + TAB_H - 2,
                 GuiColors.BORDER_SEPARATOR);
         x += TAB_PAD_X + 1;
 
-        // Bundle tabs stay visible in both scopes so Ctrl+1-7 always means the same
-        // thing. In Discover they read as inactive, and using one switches back to
-        // the library rather than doing nothing.
         boolean inLibrary = !gridState.isDiscover();
         bundleTabBounds.clear();
 
-        // "All" tab
         boolean allActive = inLibrary && gridState.getActiveBundleIndex() == -1;
         int allText = allActive ? GuiColors.BUNDLE_TAB_ACTIVE : GuiColors.TEXT_SECONDARY;
         String allLabel = "All";
@@ -535,7 +432,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         bundleTabBounds.add(new int[] { x, allW });
         x += allW + TAB_PAD_X;
 
-        // Pinned bundle tabs
         List<GridState.BundleTabInfo> pinned = gridState.getPinnedBundles();
         for (int i = 0; i < pinned.size(); i++) {
             GridState.BundleTabInfo tab = pinned.get(i);
@@ -561,7 +457,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             x += tabW + TAB_PAD_X;
         }
 
-        // "+" tab, always last, for creating a bundle.
         int plusW = this.font.width(PLUS_LABEL) + TAB_PAD_INNER;
         if (x + plusW <= this.width - GRID_PADDING) {
             boolean plusHover = isOver(mouseX, mouseY, x, TAB_Y_OFFSET, plusW, TAB_H);
@@ -577,7 +472,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         plusTabW = plusW;
     }
 
-    /** Switches scope and resets the per-scope input state. */
     private void switchScope(GridState.Scope scope) {
         if (gridState.getScope() == scope) return;
 
@@ -598,7 +492,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         recomputeMaxScroll();
     }
 
-    /** Draws one scope tab and records its bounds for hit-testing. */
     private int renderScopeTab(GuiGraphics graphics, int x, GridState.Scope scope,
                                String label, int mouseX, int mouseY) {
         boolean active = gridState.getScope() == scope;
@@ -670,7 +563,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         maxScroll = Math.max(0, contentHeight - gridHeight);
         gridState.clampScroll(maxScroll);
 
-        // Empty and loading states, so the grid never sits blank without saying why.
         if (displayList.isEmpty()) {
             renderGridPlaceholder(graphics);
         } else if (gridState.isDiscover() && DiscoverState.get().isLoading()) {
@@ -683,7 +575,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         renderScrollbar(graphics, mouseX, mouseY);
     }
 
-    /** Explains an empty grid, which differs by scope and cause. */
     private void renderGridPlaceholder(GuiGraphics graphics) {
         int cx = this.width / 2;
         int cy = gridTop + (gridBottom - gridTop) / 2;
@@ -717,7 +608,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             return;
         }
 
-        // My Library
         if (!gridState.getSearchText().isEmpty()) {
             graphics.drawCenteredString(this.font, "Nothing in your library matches",
                     cx, cy, GuiColors.TEXT_SECONDARY);
@@ -746,7 +636,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         graphics.fill(x, y, x + tileSize, y + tileThumbH, bg);
         drawBorder(graphics, x, y, tileSize, tileThumbH, border);
 
-        // Thumbnail
         ResourceLocation tex = ThumbnailCache.get().getTexture(
                 schematic.id(), schematic.thumbnailUrl());
         if (tex != null) {
@@ -755,20 +644,16 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         } else {
             graphics.fill(x + 1, y + 1, x + tileSize - 1, y + tileThumbH - 1, 0xFF0A0A0A);
             if (schematic.thumbnailUrl() != null && !schematic.thumbnailUrl().isEmpty()) {
-                // Has a thumbnail URL but still loading
                 int dotCount = (int) ((System.currentTimeMillis() / 500) % 4);
                 String dots = ".".repeat(dotCount);
                 graphics.drawCenteredString(this.font, dots,
                         x + tileSize / 2, y + tileThumbH / 2 - 4, GuiColors.TEXT_DIM);
             } else {
-                // No thumbnail available
                 graphics.drawCenteredString(this.font, "No image",
                         x + tileSize / 2, y + tileThumbH / 2 - 4, GuiColors.TEXT_DIM);
             }
         }
 
-        // Name below thumbnail, with the block count appended so size is visible
-        // before selecting. Oversized entries are colored so they stand out.
         String name = schematic.title() != null ? schematic.title() : "Untitled";
         LoadLimits tileLimits = getLoadLimits(targetDevice);
         boolean tileTooBig = schematic.hasBlockCount()
@@ -785,7 +670,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                 : (tileOverSoft ? GuiColors.WARNING : GuiColors.TILE_NAME)));
         graphics.drawString(this.font, truncated, x + 2, y + tileThumbH + 2, nameColor, false);
 
-        // Tooltip on hover
         if (hovered) {
             List<Component> tooltip = new ArrayList<>();
             tooltip.add(Component.literal(
@@ -851,7 +735,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
 
         SchematicEntry selected = gridState.getSelectedSchematic();
 
-        // Left: Preview area (progressive: thumbnail -> 3D render when cached)
         int previewRight = PREVIEW_X + PREVIEW_W;
         int previewTop = barY + 4;
         int previewH = BOTTOM_BAR_H - 8;
@@ -862,7 +745,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             var renderer = com.schematicraft.lib.client.preview.SchematicPreviewRenderer.get();
 
             if (cache.has(selected.id())) {
-                // 3D render: parse and prepare if needed
                 ensurePreviewPrepared(selected.id());
                 if (renderer.isReady()) {
                     graphics.flush();
@@ -875,7 +757,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                 renderThumbnailPreview(graphics, selected, previewTop, previewH);
             }
 
-            // Click hint on hover
             if (isOver(mouseX, mouseY, PREVIEW_X, previewTop, PREVIEW_W, previewH)) {
                 drawBorder(graphics, PREVIEW_X, previewTop, PREVIEW_W, previewH, GuiColors.SELECTED);
                 scheduleTooltip(List.of(Component.literal("Click to expand")), mouseX, mouseY);
@@ -885,13 +766,11 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                     PREVIEW_X + PREVIEW_W / 2, barY + 34, GuiColors.TEXT_DIM);
         }
 
-        // Center: Info + Actions
         if (selected != null) {
             String title = selected.title() != null ? selected.title() : "Untitled";
             graphics.drawString(this.font, title, INFO_X, barY + 6,
                     GuiColors.SELECTED, false);
 
-            // In Discover the useful second line is who made it, not a bundle.
             String subtitle;
             if (gridState.isDiscover()) {
                 subtitle = selected.ownerName() != null
@@ -930,7 +809,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             }
         }
 
-        // Load button
         boolean loadEnabled = selected != null && targetDevice.isAvailable();
         int loadBg = loadEnabled ? GuiColors.BTN_PRIMARY_BG : GuiColors.BTN_BG;
         int loadBorder = loadEnabled ? GuiColors.BTN_PRIMARY_BORDER : GuiColors.BORDER_DARK;
@@ -958,8 +836,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             }
         }
 
-        // Upload button. Availability belongs to this journey, not to whichever
-        // editor happened to initialize last.
         int uploadBtnX = INFO_X + LOAD_BTN_W + BTN_GAP;
         UploadSource uploadSource = journey.uploadSource();
         boolean uploadEnabled = uploadSource != null && uploadSource.isReady();
@@ -985,7 +861,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             ), mouseX, mouseY);
         }
 
-        // Camera button
         int camBtnX = uploadBtnX + ACTION_BTN_W + BTN_GAP;
         graphics.fill(camBtnX, btnY, camBtnX + ACTION_BTN_W,
                 btnY + ACTION_BTN_H, GuiColors.BTN_CAMERA_BG);
@@ -1002,7 +877,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             ), mouseX, mouseY);
         }
 
-        // Palette button
         int palBtnX = camBtnX + ACTION_BTN_W + BTN_GAP;
         boolean palEnabled = selected != null;
         int palBg = palEnabled ? 0xFF1A1A2A : GuiColors.BTN_BG;
@@ -1023,7 +897,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             ), mouseX, mouseY);
         }
 
-        // Focus ring for the Tab-cycled action, drawn last so it sits on top.
         if (actionFocus != ACTION_NONE) {
             int ringX = switch (actionFocus) {
                 case ACTION_LOAD -> INFO_X;
@@ -1036,11 +909,9 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                     GuiColors.SELECTED);
         }
 
-        // Right: Target device info
         renderTargetPanel(graphics, barY, mouseX, mouseY);
     }
 
-    /** Render the independent download destination and upload source. */
     private void renderTargetPanel(GuiGraphics graphics, int barY, int mouseX, int mouseY) {
         int panelX = this.width - TARGET_INFO_MARGIN;
         boolean available = targetDevice.isAvailable();
@@ -1130,7 +1001,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         }
     }
 
-    /** One live target icon, floating gently, with a soft halo behind it. */
     private void drawTargetIcon(GuiGraphics graphics, ItemStack stack,
                                 int x, int y, float phase, int haloColor) {
         int bob = (int) Math.round(Math.sin(phase * Math.PI * 2) * 2.0);
@@ -1140,7 +1010,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         graphics.renderItem(stack, x, y + bob);
     }
 
-    /** An outlined slot, so a missing piece looks deliberate rather than broken. */
     private void drawEmptyTargetSlot(GuiGraphics graphics, int x, int y, String glyph) {
         graphics.fill(x, y, x + TARGET_ICON_SIZE, y + TARGET_ICON_SIZE, 0x30FFFFFF);
         drawBorder(graphics, x, y, TARGET_ICON_SIZE, TARGET_ICON_SIZE,
@@ -1149,10 +1018,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                 x + TARGET_ICON_SIZE / 2, y + 4, GuiColors.TEXT_DIM);
     }
 
-    /**
-     * The compatibility list: every target Schematicraft supports, marked with
-     * whether it is in use, ready, or unavailable because the mod is absent.
-     */
     private List<Component> buildCompatibilityTooltip() {
         List<Component> lines = new ArrayList<>();
         lines.add(Component.literal("Loads into"));
@@ -1204,29 +1069,22 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         graphics.fill(0, y, this.width, this.height, GuiColors.STATUS_BAR_BG);
         graphics.fill(0, y, this.width, y + 1, GuiColors.BORDER_SEPARATOR);
 
-        // Left: schematic count
         int count = gridState.getSchematicCount();
         String countText = count + " schematic" + (count != 1 ? "s" : "");
         graphics.drawString(this.font, countText, GRID_PADDING, y + 3,
                 GuiColors.TEXT_DIM, false);
 
-        // Center: status message
         String status = gridState.getStatusText();
         if (!status.isEmpty()) {
             graphics.drawCenteredString(this.font, status,
                     this.width / 2, y + 3, gridState.getStatusColor());
         }
 
-        // Right: keyboard hints. Fixed, because the keys never change meaning.
         String hints = "Type: filter | Arrows: navigate | Enter: load | Esc: back";
         int hintsW = this.font.width(hints);
         graphics.drawString(this.font, hints,
                 this.width - hintsW - GRID_PADDING, y + 3, GuiColors.TEXT_DIM, false);
     }
-
-    // --------------------------------------------------
-    // Input Handling
-    // --------------------------------------------------
 
     /**
      * Keyboard model: printable characters always filter, everything else always
@@ -1245,7 +1103,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         boolean ctrl = (modifiers & GLFW.GLFW_MOD_CONTROL) != 0;
         boolean shift = (modifiers & GLFW.GLFW_MOD_SHIFT) != 0;
 
-        // --- 1. Layered Esc, ordered by scope, not by focus ---
         if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
             if (previewExpanded) {
                 previewExpanded = false;
@@ -1263,8 +1120,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             return true;
         }
 
-        // --- 2. Ctrl combos ---
-        // Bundle hotkeys work from either scope, switching to the library if needed.
         if (ctrl && keyCode == GLFW.GLFW_KEY_TAB) {
             switchScope(GridState.Scope.MY_LIBRARY);
             if (shift) gridState.prevBundle(); else gridState.nextBundle();
@@ -1291,13 +1146,11 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             return true;
         }
 
-        // --- 3. Tab cycles the action buttons (visible focus ring) ---
         if (keyCode == GLFW.GLFW_KEY_TAB) {
             cycleActionFocus(shift ? -1 : 1);
             return true;
         }
 
-        // --- 4. Navigation and activation, always the grid ---
         if (keyCode == GLFW.GLFW_KEY_LEFT) {
             moveGrid(-1, 0);
             return true;
@@ -1340,15 +1193,12 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
-            // In Discover, an unsent query means Enter submits the search rather
-            // than loading, which is what the box invites you to do.
             if (gridState.isDiscover() && discoverPendingQuery != null) {
                 String q = discoverPendingQuery.trim();
                 discoverPendingQuery = null;
                 submitDiscoverQuery(q);
                 return true;
             }
-            // Enter activates a Tab-focused action, otherwise loads the selection.
             if (actionFocus != ACTION_NONE) {
                 activateFocusedAction();
             } else {
@@ -1357,10 +1207,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             return true;
         }
 
-        // --- 5. Everything else goes to the search field ---
-        // Backspace, Delete, Ctrl+A/C/V and friends. The field is permanently
-        // focused, so this also swallows the inventory key and stops it closing
-        // the screen while typing.
         if (searchField != null) {
             return searchField.keyPressed(keyCode, scanCode, modifiers);
         }
@@ -1369,23 +1215,16 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
 
     @Override
     public boolean charTyped(char codePoint, int modifiers) {
-        // Swallow the character from the keybind that opened this screen, which
-        // arrives on the first frame and would otherwise seed the filter.
         if (suppressNextChar) {
             suppressNextChar = false;
             return true;
         }
 
-        // Typing always filters. No exceptions, no letter commands.
         if (searchField != null) {
             return searchField.charTyped(codePoint, modifiers);
         }
         return super.charTyped(codePoint, modifiers);
     }
-
-    // --------------------------------------------------
-    // Input helpers
-    // --------------------------------------------------
 
     private void clearSearch() {
         searchField.setValue("");
@@ -1399,7 +1238,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     }
 
     private void moveGrid(int dx, int dy) {
-        // Any navigation leaves action-button focus, so Enter means "load" again.
         actionFocus = ACTION_NONE;
         gridState.moveSelection(COLS, dx, dy);
         ensureSelectedVisible();
@@ -1416,7 +1254,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     }
 
     private void cycleActionFocus(int direction) {
-        // Cycles NONE -> Load -> Upload -> Camera -> Palette -> NONE
         actionFocus += direction;
         if (actionFocus < ACTION_NONE) actionFocus = ACTION_PALETTE;
         if (actionFocus > ACTION_PALETTE) actionFocus = ACTION_NONE;
@@ -1434,25 +1271,20 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        // Expanded preview: click anywhere to close
         if (previewExpanded) {
             previewExpanded = false;
             return true;
         }
 
-        // Tab bar clicks
         if (mouseY < TAB_BAR_H) {
             handleTabBarClick(mouseX, mouseY, button);
             return true;
         }
 
-        // Grid area clicks
         if (mouseY >= gridTop && mouseY < gridBottom
                 && mouseX < this.width - SCROLLBAR_W) {
             int tileIdx = getTileIndexAt(mouseX, mouseY);
             if (tileIdx >= 0 && button == 0) {
-                // Search keeps focus. Clicking a tile only changes the selection,
-                // so Enter still loads and typing still filters.
                 actionFocus = ACTION_NONE;
                 long now = System.currentTimeMillis();
                 if (tileIdx == lastClickIndex && now - lastClickTime < DOUBLE_CLICK_MS) {
@@ -1468,7 +1300,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             }
         }
 
-        // Bottom bar button clicks
         if (mouseY >= this.height - BOTTOM_BAR_H - STATUS_BAR_H) {
             handleBottomBarClick(mouseX, mouseY, button);
             return true;
@@ -1505,17 +1336,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
     }
 
-    // --------------------------------------------------
-    // Actions
-    // --------------------------------------------------
-
-    /**
-     * Loads the user's library.
-     *
-     * This runs in both scopes, because the bundle tabs and their Ctrl+1-7 hotkeys
-     * are visible from Discover too. Progress is only reported when the library is
-     * the visible list, so it does not fight the discover feed for the status bar.
-     */
     private void loadLibrary() {
         boolean visible = !gridState.isDiscover();
         if (visible) setStatus("Loading library...", GuiColors.INFO, 0);
@@ -1537,14 +1357,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         });
     }
 
-    /**
-     * Why loading is unavailable, described in terms of what is actually installed.
-     *
-     * The shared library must not name specific editors. With one integration
-     * active its own registered how-to is the most useful thing to say. With none
-     * active, telling the user to hold a gadget or open a table would be advice
-     * they cannot act on.
-     */
     private static String noTargetMessage() {
         List<TargetCatalog.Entry> entries = TargetCatalog.all();
         if (entries.isEmpty()) {
@@ -1567,9 +1379,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             return;
         }
 
-        // Fail fast before spending a download. The authoritative size check
-        // still happens after conversion, but when the server told us the block
-        // count we can refuse immediately and explain why.
         LoadLimits limits = getLoadLimits(targetDevice);
         if (selected.hasBlockCount() && limits.exceedsHard(selected.blockCount())) {
             setStatus("Too big for " + targetDevice.getDisplayName() + ": "
@@ -1582,11 +1391,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         download(selected, limits, true);
     }
 
-    /**
-     * Download and load. With {@code confirm}, a conversion that would lose
-     * content opens {@link ConfirmLossScreen} first, whose "Load anyway"
-     * downloads again without asking.
-     */
     private void download(SchematicEntry selected, LoadLimits limits, boolean confirm) {
         setStatus("Downloading...", GuiColors.INFO, 0);
         SchematiCraftAPIWrapper.get().downloadSchematic(
@@ -1597,10 +1401,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                 try {
                     long fileBytes = Files.size(result.file);
 
-                    // Deterministic self-protection, before anything expensive.
-                    // Parsing holds the bytes, a String copy, a JSON tree, and an
-                    // SNBT tree in memory at once, so an oversized payload freezes
-                    // or crashes the client. Refuse here, and never cache it.
                     if (limits.maxBytes() > 0 && fileBytes > limits.maxBytes()) {
                         Files.deleteIfExists(result.file);
                         setStatus("Too large to load safely: "
@@ -1620,7 +1420,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                     byte[] data = Files.readAllBytes(result.file);
                     Files.deleteIfExists(result.file);
 
-                    // Cache the downloaded data for previews
                     com.schematicraft.lib.core.SchematicDataCache.get()
                             .put(selected.id(), data);
 
@@ -1628,9 +1427,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                             ? selected.title() : "schematic";
                     LoadResult loadResult = dispatchLoad(data, title);
                     if (loadResult.success()) {
-                        // Name the destination. Targets differ in where a load
-                        // lands, and "Loaded" alone left users checking the wrong
-                        // slot for the result.
                         String into = loadResult.confirmed()
                                 ? "Loaded into " + targetDevice.getLoadedLabel() + ": " + title
                                 : "Sent to " + targetDevice.getLoadedLabel() + ": " + title;
@@ -1640,8 +1436,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                             LOGGER.warn("Dropped block types: {}", loadResult.droppedBlockTypes());
                         } else if (selected.hasBlockCount()
                                 && limits.exceedsSoft(selected.blockCount())) {
-                            // Loaded, but past what this editor was built for.
-                            // Say so rather than implying everything is routine.
                             setStatus(into + " ("
                                             + formatCount(selected.blockCount())
                                             + " blocks, may be slow to paste)",
@@ -1655,8 +1449,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                         }
                         this.onClose();
                     } else {
-                        // Stay on the screen so the user can read why and pick
-                        // something else, rather than closing onto an unchanged tool.
                         String reason = loadResult.reason() != null
                                 ? loadResult.reason()
                                 : "Could not load into " + targetDevice.getDisplayName();
@@ -1689,10 +1481,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         });
     }
 
-    /**
-     * Dispatch downloaded schematic data to the resolved target device.
-     * Editor mods register a handler per target via setLoadHandler().
-     */
     private LoadResult dispatchLoad(byte[] data, String schematicName) {
         LoadHandler handler = getLoadHandler(targetDevice);
         if (handler != null) {
@@ -1749,13 +1537,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         LoadResult load(TargetDevice target, byte[] schematicData, String schematicName);
     }
 
-    /**
-     * Load handlers keyed by target type.
-     *
-     * Keyed rather than a single handler so multiple editors can coexist in one
-     * mod. With both Building Gadgets and Create installed, a single slot would
-     * mean the last registration silently wins.
-     */
     private static final java.util.Map<TargetDevice.Type, LoadHandler> loadHandlers =
             new java.util.HashMap<>();
 
@@ -1764,7 +1545,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         loadHandlers.put(type, handler);
     }
 
-    /** Block-count limits per target, declared by each editor integration. */
     private static final java.util.Map<TargetDevice.Type, LoadLimits> loadLimits =
             new java.util.HashMap<>();
 
@@ -1778,12 +1558,10 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         return loadLimits.getOrDefault(target.getType(), LoadLimits.UNLIMITED);
     }
 
-    /** Thousands-separated count for user-facing messages. */
     private static String formatCount(int count) {
         return String.format("%,d", count);
     }
 
-    /** Compact byte size for user-facing messages. */
     private static String formatBytes(long bytes) {
         if (bytes >= 1024L * 1024L) {
             return String.format("%.1f MB", bytes / (1024.0 * 1024.0));
@@ -1791,10 +1569,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         return Math.max(1L, bytes / 1024L) + " KB";
     }
 
-    /**
-     * Compact block count for tile labels, e.g. 44.7M or 250k.
-     * Tiles are narrow, so the full thousands-separated form does not fit.
-     */
     private static String formatCountShort(int count) {
         if (count >= 1_000_000) {
             return String.format("%.1fM", count / 1_000_000.0);
@@ -1858,12 +1632,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         Minecraft.getInstance().setScreen(new PaletteScreen(selected, journey));
     }
 
-    // --------------------------------------------------
-    // Hit Testing & Helpers
-    // --------------------------------------------------
-
     private void handleTabBarClick(double mouseX, double mouseY, int button) {
-        // Scope tabs take priority; they are drawn leftmost.
         if (discoverTabX >= 0 && isOver((int) mouseX, (int) mouseY,
                 discoverTabX, TAB_Y_OFFSET, discoverTabW, TAB_H)) {
             switchScope(GridState.Scope.DISCOVER);
@@ -1875,7 +1644,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             return;
         }
 
-        // "+" first: its bounds come from the last render, so it always matches.
         if (plusTabX >= 0 && isOver((int) mouseX, (int) mouseY,
                 plusTabX, TAB_Y_OFFSET, plusTabW, TAB_H)) {
             Minecraft.getInstance().setScreen(
@@ -1883,7 +1651,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             return;
         }
 
-        // Bundle tabs, using the bounds recorded during render. Index 0 is "All".
         for (int i = 0; i < bundleTabBounds.size(); i++) {
             int[] b = bundleTabBounds.get(i);
             if (isOver((int) mouseX, (int) mouseY, b[0], TAB_Y_OFFSET, b[1], TAB_H)) {
@@ -1893,12 +1660,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         }
     }
 
-    /**
-     * Selects a bundle, switching to the library first if needed.
-     *
-     * Bundle tabs and their hotkeys are visible from Discover too, so using one is
-     * an implicit "take me to my library, at this bundle" rather than a no-op.
-     */
     private void selectBundle(int index) {
         switchScope(GridState.Scope.MY_LIBRARY);
         gridState.setActiveBundleIndex(index);
@@ -1911,7 +1672,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         int my = (int) mouseY;
         int barY2 = this.height - BOTTOM_BAR_H - STATUS_BAR_H;
 
-        // Preview area click (expand)
         int previewTop = barY2 + 4;
         int previewH = BOTTOM_BAR_H - 8;
         if (isOver(mx, my, PREVIEW_X, previewTop, PREVIEW_W, previewH)) {
@@ -1919,27 +1679,23 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             return;
         }
 
-        // Load button
         if (isOver(mx, my, INFO_X, btnY, LOAD_BTN_W, ACTION_BTN_H)) {
             loadSelectedSchematic();
             return;
         }
 
-        // Upload button
         int uploadBtnX = INFO_X + LOAD_BTN_W + BTN_GAP;
         if (isOver(mx, my, uploadBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
             openUploadScreen();
             return;
         }
 
-        // Camera button
         int camBtnX = uploadBtnX + ACTION_BTN_W + BTN_GAP;
         if (isOver(mx, my, camBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
             enterCameraMode();
             return;
         }
 
-        // Palette button
         int palBtnX = camBtnX + ACTION_BTN_W + BTN_GAP;
         if (isOver(mx, my, palBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
             openPaletteScreen();
@@ -1985,8 +1741,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         int idx = gridState.getSelectedIndex();
         if (idx < 0) return;
 
-        // Walk the display list to find the actual Y position of the selected tile,
-        // accounting for bundle headers that add vertical space.
         List<GridState.DisplayEntry> displayList = gridState.getDisplayList();
         int y = 0;
         int col = 0;
@@ -2048,12 +1802,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         gridState.clampScroll(maxScroll);
     }
 
-    // --------------------------------------------------
-    // Utility
-    // --------------------------------------------------
-    // Preview Helpers
-    // --------------------------------------------------
-
     private String lastPreparedSchematicId = null;
 
     private void togglePreviewExpand() {
@@ -2069,10 +1817,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         var renderer = com.schematicraft.lib.client.preview.SchematicPreviewRenderer.get();
         if (!renderer.isReady()) { previewExpanded = false; return; }
 
-        // Dim background
         graphics.fill(0, 0, this.width, this.height, 0xC0000000);
 
-        // Large preview area (60% of screen, centered)
         int pw = (int) (this.width * 0.6);
         int ph = (int) (this.height * 0.6);
         int px = (this.width - pw) / 2;
@@ -2084,7 +1830,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         graphics.flush();
         renderer.renderInteractive(graphics, px, py, pw, ph);
 
-        // Instructions
         graphics.drawCenteredString(this.font, "Drag to rotate, scroll to zoom, click/Esc to close",
                 this.width / 2, py + ph + 8, GuiColors.TEXT_DIM);
     }
@@ -2116,10 +1861,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                     PREVIEW_X + PREVIEW_W / 2, previewTop + previewH / 2 - 4, GuiColors.TEXT_DIM);
         }
     }
-
-    // --------------------------------------------------
-    // Utility
-    // --------------------------------------------------
 
     private void setStatus(String text, int color, int durationMs) {
         gridState.setStatus(text, color, durationMs);
@@ -2175,10 +1916,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         }
         return null;
     }
-
-    // --------------------------------------------------
-    // Static accessors for camera round-trip state
-    // --------------------------------------------------
 
     @Nullable
     public static List<Path> getPendingCameraImages() {

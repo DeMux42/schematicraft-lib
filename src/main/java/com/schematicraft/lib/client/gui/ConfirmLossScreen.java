@@ -40,7 +40,6 @@ public class ConfirmLossScreen extends Screen implements SchematicraftScreen {
     protected void init() {
         super.init();
         notes.clear();
-        // The messages are plain text already: no formatting codes survive.
         for (String m : loss.messages()) {
             notes.addAll(this.font.split(Component.literal(m), TEXT_W));
         }
@@ -85,7 +84,6 @@ public class ConfirmLossScreen extends Screen implements SchematicraftScreen {
 
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        // Skip default
     }
 
     @Override

@@ -83,7 +83,6 @@ public class NewBundleScreen extends Screen implements SchematicraftScreen {
                 .thenAccept(json -> Minecraft.getInstance().execute(() -> {
                     String id = com.schematicraft.lib.core.ApiJsonParser.parseBundleId(json);
                     LOGGER.info("Created bundle {} ({})", name, id);
-                    // Refresh so the new bundle is present before we go back.
                     SchematiCraftAPIWrapper.get().refreshLibrary()
                             .thenRun(() -> Minecraft.getInstance().execute(() -> {
                                 if (onCreated != null && id != null) onCreated.accept(id);
@@ -124,7 +123,6 @@ public class NewBundleScreen extends Screen implements SchematicraftScreen {
 
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        // Skip default
     }
 
     @Override
@@ -137,7 +135,6 @@ public class NewBundleScreen extends Screen implements SchematicraftScreen {
             submit();
             return true;
         }
-        // Everything else goes to the field, which also stops game keybinds firing.
         if (nameField != null) {
             return nameField.keyPressed(keyCode, scanCode, modifiers);
         }

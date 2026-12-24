@@ -64,7 +64,6 @@ public final class EditorJourney {
                 EditorJourney journey = resolver.resolve(player);
                 if (journey != null) return journey;
             } catch (RuntimeException ignored) {
-                // A missing or changed optional editor must not break the keybind.
             }
         }
         return browse();

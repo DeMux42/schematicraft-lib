@@ -32,10 +32,8 @@ import java.util.Map;
 public class SchematicDataCache {
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /** Total cached bytes retained before the least recently used entry is dropped. */
     private static final long MAX_CACHE_BYTES = 96L * 1024 * 1024;
 
-    /** Values at or above this size are not cached at all. */
     private static final long MAX_ENTRY_BYTES = 48L * 1024 * 1024;
 
     private static final SchematicDataCache INSTANCE = new SchematicDataCache();
@@ -44,7 +42,6 @@ public class SchematicDataCache {
 
     private final Object lock = new Object();
 
-    /** Access-ordered map guarded by {@link #lock}. */
     private final LinkedHashMap<String, byte[]> cache = new LinkedHashMap<>(16, 0.75f, true);
 
     private long cachedBytes = 0L;
@@ -150,18 +147,13 @@ public class SchematicDataCache {
                 return blocks;
             }
 
-            // The statePosArrayList is an SNBT string. We need to parse the block names
-            // from it. The format is: {blockstatemap:[{Name:"minecraft:stone",Properties:{...}},...],...}
-            // Since parsing full SNBT in Java without MC's TagParser is complex,
-            // we'll use a simple regex approach to extract Name values.
             String snbt = root.get("statePosArrayList").getAsString();
 
-            // Extract all Name:"..." values from the SNBT
             int searchFrom = 0;
             while (true) {
                 int nameIdx = snbt.indexOf("Name:\"", searchFrom);
                 if (nameIdx == -1) break;
-                int start = nameIdx + 6; // after Name:"
+                int start = nameIdx + 6;
                 int end = snbt.indexOf("\"", start);
                 if (end == -1) break;
                 String blockName = snbt.substring(start, end);

@@ -37,10 +37,8 @@ public final class SchematicraftButton {
     /** Standard height. Matches vanilla button height. */
     public static final int HEIGHT = 20;
 
-    /** Clearance between the editor's centered content and the button. */
     private static final int PANEL_GAP = 8;
 
-    /** Clearance between the button and the bottom edge of the screen. */
     private static final int BOTTOM_MARGIN = 8;
 
     private SchematicraftButton() {}
@@ -68,7 +66,6 @@ public final class SchematicraftButton {
      *                             centered.
      */
     public static int standardY(int screenHeight, int reservedCenterHeight) {
-        // Target: centered on the line halfway between middle and bottom.
         int target = (screenHeight * 3) / 4 - HEIGHT / 2;
 
         if (reservedCenterHeight > 0) {
@@ -76,8 +73,6 @@ public final class SchematicraftButton {
             target = Math.max(target, reservedBottom + PANEL_GAP);
         }
 
-        // Staying on screen wins over clearing the reserved region, because a
-        // button drawn off the bottom edge cannot be clicked at all.
         int lowest = screenHeight - HEIGHT - BOTTOM_MARGIN;
         return Math.max(0, Math.min(target, lowest));
     }

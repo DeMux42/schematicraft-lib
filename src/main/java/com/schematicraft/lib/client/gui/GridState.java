@@ -33,39 +33,23 @@ public class GridState {
     public record BundleHeaderEntry(String bundleId, String name, int count, boolean pinned) implements DisplayEntry {}
     public record SchematicTileEntry(SchematicEntry schematic, String bundleId) implements DisplayEntry {}
 
-    /**
-     * Last scope the user chose, remembered for the session.
-     *
-     * A new GridState is created every time the screen opens, including the
-     * returns after an upload or a bundle creation, so without this the view would
-     * snap back to Discover and lose the user's place. Defaults to DISCOVER so a
-     * first-time user with an empty library still sees downloadable content.
-     */
     private static Scope lastScope = Scope.DISCOVER;
 
     private Scope scope = lastScope;
 
-    // Bundle tab state. The active tab is remembered for the same reason as the
-    // scope: reopening after an upload should not silently jump back to "All".
     private static int lastActiveBundleIndex = -1;
     private final List<BundleTabInfo> pinnedBundles = new ArrayList<>();
-    private int activeBundleIndex = lastActiveBundleIndex; // -1 = "All"
+    private int activeBundleIndex = lastActiveBundleIndex;
 
-    // Display list (flat, includes headers when on "All" tab)
     private List<DisplayEntry> displayList = Collections.emptyList();
 
-    // Selection
-    private int selectedIndex = -1; // index into displayList (only schematic entries are selectable)
+    private int selectedIndex = -1;
 
-    // Scroll
-    private int scrollOffset = 0; // pixels scrolled
+    private int scrollOffset = 0;
 
-    // Search
     private String searchText = "";
     private boolean searchActive = false;
 
-    // Status message shown in the status bar. Text, colour, and expiry live
-    // together so there is one owner of "what is the current status".
     private String statusText = "";
     private int statusColor = GuiColors.SUCCESS;
     private long statusClearAt = 0;
@@ -73,8 +57,6 @@ public class GridState {
     public GridState() {
         rebuildPinnedBundles();
     }
-
-    // --- Scope ---
 
     public Scope getScope() { return scope; }
 
@@ -94,8 +76,6 @@ public class GridState {
         this.searchText = "";
         rebuildDisplayList();
     }
-
-    // --- Bundle Tabs ---
 
     public record BundleTabInfo(String id, String name) {}
 
@@ -140,22 +120,17 @@ public class GridState {
 
     private void rebuildPinnedBundles() {
         pinnedBundles.clear();
-        // Auto-pin the first 7 bundles from the library
         List<BundleEntry> bundles = LibraryState.get().getBundles();
         for (int i = 0; i < Math.min(7, bundles.size()); i++) {
             BundleEntry b = bundles.get(i);
             pinnedBundles.add(new BundleTabInfo(b.id(), b.name()));
         }
 
-        // The remembered tab can point past the end if bundles were removed, or if
-        // it was restored before the library finished loading.
         if (activeBundleIndex >= pinnedBundles.size()) {
             activeBundleIndex = -1;
             lastActiveBundleIndex = -1;
         }
     }
-
-    // --- Display List ---
 
     public List<DisplayEntry> getDisplayList() { return displayList; }
 
@@ -165,8 +140,6 @@ public class GridState {
         String filter = searchText.toLowerCase().trim();
 
         if (scope == Scope.DISCOVER) {
-            // Flat list, no headers and no local filtering: the server already
-            // decided what matches and in what order.
             for (SchematicEntry s : com.schematicraft.lib.core.DiscoverState.get().getResults()) {
                 result.add(new SchematicTileEntry(s, null));
             }
@@ -178,7 +151,6 @@ public class GridState {
         }
 
         if (activeBundleIndex == -1) {
-            // "All" tab: show all bundles with headers
             for (BundleEntry bundle : state.getBundles()) {
                 List<SchematicEntry> filtered = filterSchematics(bundle.schematics(), filter);
                 if (!filtered.isEmpty()) {
@@ -189,7 +161,6 @@ public class GridState {
                     }
                 }
             }
-            // Unbundled
             List<SchematicEntry> unbundledFiltered = filterSchematics(state.getUnbundled(), filter);
             if (!unbundledFiltered.isEmpty()) {
                 result.add(new BundleHeaderEntry(null, "Unbundled", unbundledFiltered.size(), false));
@@ -198,7 +169,6 @@ public class GridState {
                 }
             }
         } else {
-            // Specific bundle tab: no headers, just tiles
             if (activeBundleIndex < pinnedBundles.size()) {
                 String targetId = pinnedBundles.get(activeBundleIndex).id();
                 for (BundleEntry bundle : state.getBundles()) {
@@ -215,7 +185,6 @@ public class GridState {
 
         this.displayList = result;
 
-        // Clamp selection
         if (selectedIndex >= getSchematicCount()) {
             selectedIndex = getSchematicCount() - 1;
         }
@@ -232,8 +201,6 @@ public class GridState {
         }
         return result;
     }
-
-    // --- Selection ---
 
     public int getSelectedIndex() { return selectedIndex; }
 
@@ -285,7 +252,6 @@ public class GridState {
             return;
         }
 
-        // For left/right within a row, flat offset works fine
         if (dy == 0) {
             int newIndex = selectedIndex + dx;
             if (newIndex >= 0 && newIndex < count) {
@@ -293,10 +259,6 @@ public class GridState {
             }
             return;
         }
-
-        // For up/down, we need visual position awareness.
-        // Walk the display list to find the visual (row, col) of each schematic,
-        // accounting for bundle headers resetting the column counter.
 
         int col = 0;
         int row = 0;
@@ -310,7 +272,7 @@ public class GridState {
                     row++;
                     col = 0;
                 }
-                row++; // The header itself occupies a row
+                row++;
             } else if (entry instanceof SchematicTileEntry) {
                 rows[schematicIdx] = row;
                 colsArr[schematicIdx] = col;
@@ -329,7 +291,6 @@ public class GridState {
         int targetRow = currentRow + dy;
         int targetCol = currentCol;
 
-        // Find exact column match on target row first
         int exactIdx = -1;
         for (int i = 0; i < count; i++) {
             if (rows[i] == targetRow && colsArr[i] == targetCol) {
@@ -339,11 +300,8 @@ public class GridState {
         }
 
         if (exactIdx >= 0) {
-            // Exact column match found on the next row
             selectedIndex = exactIdx;
         } else {
-            // No exact match (incomplete row). Skip to the next group's row
-            // that has the target column, searching further in the direction.
             int searchRow = targetRow + dy;
             int maxRow = rows[count - 1];
             int minRow = rows[0];
@@ -363,11 +321,8 @@ public class GridState {
             if (bestIdx >= 0) {
                 selectedIndex = bestIdx;
             } else {
-                // Absolute last resort: go to the last item on the incomplete row
-                // (only if nothing further exists in the target column)
                 int fallbackIdx = -1;
                 int fallbackRow = targetRow;
-                // Search from targetRow outward
                 while (fallbackRow >= minRow && fallbackRow <= maxRow) {
                     int lastOnRow = -1;
                     for (int i = 0; i < count; i++) {
@@ -388,8 +343,6 @@ public class GridState {
         }
     }
 
-    // --- Scroll ---
-
     public int getScrollOffset() { return scrollOffset; }
     public void setScrollOffset(int offset) { this.scrollOffset = Math.max(0, offset); }
 
@@ -400,8 +353,6 @@ public class GridState {
     public void clampScroll(int maxScroll) {
         this.scrollOffset = Math.min(scrollOffset, Math.max(0, maxScroll));
     }
-
-    // --- Search ---
 
     public String getSearchText() { return searchText; }
 
@@ -415,8 +366,6 @@ public class GridState {
 
     public boolean isSearchActive() { return searchActive; }
     public void setSearchActive(boolean active) { this.searchActive = active; }
-
-    // --- Status ---
 
     public String getStatusText() { return statusText; }
 
@@ -436,8 +385,6 @@ public class GridState {
             clearStatus();
         }
     }
-
-    // --- Lifecycle ---
 
     /** Called when library data changes (loaded, refreshed). */
     public void onLibraryUpdated() {

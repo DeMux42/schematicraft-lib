@@ -60,16 +60,12 @@ import java.util.concurrent.Executors;
 public class ThumbnailCache {
     private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
 
-    /** Maximum compressed bytes accepted for one thumbnail. */
     private static final int MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 
-    /** Maximum decoded pixels accepted for one thumbnail. */
     private static final int MAX_IMAGE_PIXELS = 8_000_000;
 
-    /** Approximate GPU byte budget for cached thumbnail textures. */
     private static final long MAX_CACHE_BYTES = 64L * 1024 * 1024;
 
-    /** Maximum redirects followed, each revalidated. */
     private static final int MAX_REDIRECTS = 3;
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
@@ -78,7 +74,6 @@ public class ThumbnailCache {
     private static final ThumbnailCache INSTANCE = new ThumbnailCache();
     public static ThumbnailCache get() { return INSTANCE; }
 
-    /** Access-ordered cache guarded by {@link #cacheLock}. */
     private final LinkedHashMap<String, CacheEntry> cache = new LinkedHashMap<>(16, 0.75f, true);
     private final Object cacheLock = new Object();
     private long cachedBytes = 0L;
@@ -91,7 +86,6 @@ public class ThumbnailCache {
         return t;
     });
 
-    // Redirects are handled explicitly so each hop can be revalidated.
     private final HttpClient httpClient = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
             .followRedirects(HttpClient.Redirect.NEVER)
@@ -187,10 +181,6 @@ public class ThumbnailCache {
         }
     }
 
-    /**
-     * Fetch a validated URL, following a bounded number of revalidated
-     * redirects, and stop reading past the byte ceiling.
-     */
     private byte[] fetchBounded(String url) throws IOException, InterruptedException {
         String current = url;
 
@@ -215,8 +205,6 @@ public class ThumbnailCache {
                 if (location.isEmpty()) {
                     return null;
                 }
-                // Resolve relative redirects against the current URL, then
-                // revalidate on the next iteration.
                 current = URI.create(current).resolve(location.get()).toString();
                 continue;
             }
@@ -245,7 +233,6 @@ public class ThumbnailCache {
         return value.startsWith("image/png") || value.startsWith("image/jpeg");
     }
 
-    /** Read at most {@link #MAX_RESPONSE_BYTES}, aborting an oversized body. */
     private static byte[] readBounded(InputStream stream) throws IOException {
         try (stream) {
             byte[] buffer = new byte[8192];
@@ -264,10 +251,6 @@ public class ThumbnailCache {
         }
     }
 
-    /**
-     * Scheme and host policy plus resolved-address checks. Blocks fetches aimed
-     * at loopback, private, link-local, and multicast destinations.
-     */
     private static boolean isFetchAllowed(String url) {
         if (!ModConfig.isMediaUrlAllowed(url)) {
             LOGGER.debug("Blocked thumbnail URL that is not an allowed media destination");
@@ -284,7 +267,6 @@ public class ThumbnailCache {
             return false;
         }
 
-        // A loopback endpoint is only reachable when explicitly enabled.
         boolean loopbackPermitted = ModConfig.isInsecureLocalhostAllowed();
 
         try {
@@ -320,16 +302,13 @@ public class ThumbnailCache {
         if (address instanceof Inet4Address && raw.length == 4) {
             int first = raw[0] & 0xFF;
             int second = raw[1] & 0xFF;
-            // Carrier-grade NAT 100.64.0.0/10
             if (first == 100 && second >= 64 && second <= 127) {
                 return true;
             }
-            // Reserved 0.0.0.0/8 and 240.0.0.0/4
             if (first == 0 || first >= 240) {
                 return true;
             }
         } else if (address instanceof Inet6Address && raw.length == 16) {
-            // Unique local addresses fc00::/7
             if ((raw[0] & 0xFE) == 0xFC) {
                 return true;
             }
@@ -360,7 +339,6 @@ public class ThumbnailCache {
                     int r = (argb >> 16) & 0xFF;
                     int g = (argb >> 8) & 0xFF;
                     int b = argb & 0xFF;
-                    // NativeImage expects ABGR pixel order
                     nativeImage.setPixelRGBA(x, y, (a << 24) | (b << 16) | (g << 8) | r);
                 }
             }
@@ -382,11 +360,6 @@ public class ThumbnailCache {
         }
     }
 
-    /**
-     * Decode only after confirming the header-reported dimensions are within
-     * the pixel ceiling, so a small compressed file cannot expand into a very
-     * large allocation.
-     */
     private static BufferedImage decodeBounded(byte[] imageData) throws IOException {
         try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(imageData))) {
             if (input == null) {
@@ -414,7 +387,6 @@ public class ThumbnailCache {
         }
     }
 
-    /** Insert an entry and evict least recently used entries over budget. */
     private void put(String key, ResourceLocation location, int width, int height) {
         long bytes = (long) width * height * 4L;
         List<ResourceLocation> evicted = new ArrayList<>();

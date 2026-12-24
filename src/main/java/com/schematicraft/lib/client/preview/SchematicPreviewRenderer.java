@@ -40,12 +40,10 @@ public class SchematicPreviewRenderer {
 
     public static SchematicPreviewRenderer get() { return INSTANCE; }
 
-    // Current prepared data
     @Nullable private PreviewBlockData currentData = null;
-    private String currentDataKey = null; // schematicId + paletteHash for cache invalidation
+    private String currentDataKey = null;
     private Map<RenderType, VertexBuffer> vertexBuffers = null;
 
-    // Rotation state
     private float autoRotationAngle = 0f;
     private float interactiveRotX = 20f;
     private float interactiveRotY = 0f;
@@ -64,9 +62,8 @@ public class SchematicPreviewRenderer {
             return;
         }
 
-        if (cacheKey.equals(currentDataKey)) return; // Already prepared
+        if (cacheKey.equals(currentDataKey)) return;
 
-        // Build VBOs from block data
         try {
             releaseBuffers();
 
@@ -76,7 +73,6 @@ public class SchematicPreviewRenderer {
             BlockRenderDispatcher dispatcher = mc.getBlockRenderer();
             RandomSource random = RandomSource.create();
 
-            // Create byte buffer builders and buffer builders per render type
             Map<RenderType, com.mojang.blaze3d.vertex.ByteBufferBuilder> byteBuilders = new HashMap<>();
             Map<RenderType, BufferBuilder> builders = new HashMap<>();
 
@@ -104,11 +100,9 @@ public class SchematicPreviewRenderer {
                             net.neoforged.neoforge.client.model.data.ModelData.EMPTY),
                             renderType);
                 } catch (Exception ignored) {
-                    // Some blocks may fail to render (missing models, etc.)
                 }
             }
 
-            // Upload to VBOs
             Map<RenderType, VertexBuffer> newBuffers = new HashMap<>();
             for (var mapEntry : builders.entrySet()) {
                 var meshData = mapEntry.getValue().build();
@@ -121,7 +115,6 @@ public class SchematicPreviewRenderer {
                 }
             }
 
-            // Close byte buffer builders
             for (var bb : byteBuilders.values()) {
                 bb.close();
             }
@@ -203,8 +196,6 @@ public class SchematicPreviewRenderer {
         currentDataKey = null;
     }
 
-    // --- Internal rendering ---
-
     private void renderInternal(GuiGraphics graphics, int x, int y, int w, int h,
                                  float rotX, float rotY, float distance) {
         Minecraft mc = Minecraft.getInstance();
@@ -236,7 +227,6 @@ public class SchematicPreviewRenderer {
             RenderSystem.applyModelViewMatrix();
             org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT);
 
-            // Draw each render type
             for (var entry : vertexBuffers.entrySet()) {
                 RenderType rt = entry.getKey();
                 VertexBuffer vb = entry.getValue();
@@ -256,7 +246,6 @@ public class SchematicPreviewRenderer {
             RenderSystem.restoreProjectionMatrix();
 
         } catch (Exception e) {
-            // Restore viewport on any error
             RenderSystem.viewport(0, 0, mc.getWindow().getWidth(), mc.getWindow().getHeight());
             RenderSystem.restoreProjectionMatrix();
         }

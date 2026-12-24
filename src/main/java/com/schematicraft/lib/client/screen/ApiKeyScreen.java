@@ -37,8 +37,6 @@ public class ApiKeyScreen extends Screen
         apiKeyField = new EditBox(this.font, centerX - 120, centerY - 20, 240, 20,
                 Component.literal("API Key"));
         apiKeyField.setMaxLength(128);
-        // Never render the stored key. It stays write-only from the UI so it
-        // cannot be read off the screen, a screenshot, or a stream.
         apiKeyField.setValue("");
         apiKeyField.setFormatter((text, offset) ->
                 FormattedCharSequence.forward("*".repeat(text.length()), Style.EMPTY));
@@ -74,12 +72,9 @@ public class ApiKeyScreen extends Screen
         statusMessage = "\u00a7eValidating...";
         validateButton.active = false;
 
-        // Remember the previous key so a failed attempt does not discard a
-        // working credential.
         final String previousKey = ModConfig.getApiKey();
         ModConfig.setApiKey(key);
         if (!key.equals(previousKey)) {
-            // Different account or credential, so cached images no longer apply.
             com.schematicraft.lib.client.ThumbnailCache.get().clear();
         }
 
@@ -128,7 +123,6 @@ public class ApiKeyScreen extends Screen
                 Component.literal("Enter your API key from schematicraft.com"),
                 centerX, centerY - 38, 0xAAAAAA);
 
-        // Show where the key will be sent, so a redirected endpoint is visible.
         graphics.drawCenteredString(this.font,
                 Component.literal("Sends to " + ModConfig.getServerHost()),
                 centerX, centerY - 28, 0x888888);

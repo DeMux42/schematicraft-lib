@@ -55,7 +55,6 @@ public final class ServerMode {
         }
 
         if (mc.getConnection() == null) {
-            // Not connected yet. Do not cache so a later call can detect again.
             serverHasCapability = false;
             return;
         }

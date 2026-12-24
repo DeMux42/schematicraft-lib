@@ -48,15 +48,12 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
     private int statusColor = GuiColors.TEXT_DIM;
     private boolean uploading = false;
 
-    // Bundle dropdown. Minecraft has no combo box, so this is a plain popup list
-    // drawn over the form and dismissed by clicking anywhere else.
     private static final int DROP_ROW_H = 14;
     private static final int DROP_MAX_ROWS = 8;
     private boolean dropdownOpen = false;
     private int dropdownX, dropdownY;
     private int dropdownScroll = 0;
 
-    // Camera round-trip state, static so it survives the screen close/reopen.
     private static boolean pendingReopen = false;
     private static List<Path> pendingImages = null;
     private static String pendingTitle = null;
@@ -75,7 +72,6 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
     protected void init() {
         super.init();
 
-        // Restore state after returning from camera mode
         if (pendingReopen) {
             pendingReopen = false;
             if (pendingImages != null) images.addAll(pendingImages);
@@ -111,7 +107,6 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
         this.addRenderableWidget(descField);
         y += ROW_H + 4;
 
-        // Which build to upload
         candidateButton = Button.builder(Component.literal(candidateLabel()),
                 b -> {
                     if (candidates.size() > 1) {
@@ -124,7 +119,6 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
         this.addRenderableWidget(candidateButton);
         y += ROW_H;
 
-        // Bundle selector, opens a plain dropdown list
         bundleButton = Button.builder(Component.literal(bundleLabel() + " \u25be"),
                 b -> setDropdownOpen(!dropdownOpen))
                 .bounds(x, y, FIELD_W, 18).build();
@@ -133,7 +127,6 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
         dropdownY = y + 18;
         y += ROW_H;
 
-        // Screenshots
         String camLabel = images.isEmpty()
                 ? "Take screenshots"
                 : images.size() + (images.size() == 1 ? " screenshot" : " screenshots");
@@ -189,8 +182,6 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
     }
 
     private void doUpload() {
-        // Belt and braces: never upload as a side effect of a dropdown click,
-        // whichever way the event reached us.
         if (dropdownOpen) return;
         if (uploading || candidates.isEmpty()) return;
 
@@ -214,8 +205,6 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
                 .thenAccept(isDuplicate -> Minecraft.getInstance().execute(() -> {
                     uploading = false;
 
-                    // Done, so leave the form and report the outcome on the library
-                    // screen. Nothing useful remains here once the upload lands.
                     LibraryScreen.queueStatus(
                             isDuplicate
                                     ? "Already in your library, skipped: " + title
@@ -223,8 +212,6 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
                             isDuplicate ? GuiColors.WARNING : GuiColors.SUCCESS,
                             4000);
 
-                    // Clear the round-trip state so reopening the form starts fresh
-                    // rather than restoring this upload's title and screenshots.
                     clearPendingState();
 
                     SchematiCraftAPIWrapper.get().refreshLibrary();
@@ -260,20 +247,9 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
                     this.width / 2, this.height - 30, statusColor);
         }
 
-        // Drawn last so it sits above the form.
         renderDropdown(graphics, mouseX, mouseY);
     }
 
-    /**
-     * Opens or closes the dropdown, and makes the form buttons inert while it is
-     * open.
-     *
-     * The dropdown overlaps the buttons below it, and relying on click ordering
-     * alone proved unreliable: a click on a row could still reach the Upload
-     * button underneath and start an upload. Deactivating the buttons removes the
-     * ambiguity at the source, so no click can reach a control the user cannot
-     * see. The bundle button stays active so it can toggle the list closed.
-     */
     private void setDropdownOpen(boolean open) {
         dropdownOpen = open;
         if (!open) dropdownScroll = 0;
@@ -282,17 +258,14 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
                 b.active = !open;
             }
         }
-        // Upload stays disabled while uploading regardless of the dropdown.
         if (!open && uploading && saveButton != null) {
             saveButton.active = false;
         }
-        // The candidate cycler is only meaningful with more than one copy.
         if (!open && candidateButton != null) {
             candidateButton.active = candidates.size() > 1;
         }
     }
 
-    /** Rows shown in the dropdown: every bundle, then a create row. */
     private List<String> dropdownRows() {
         List<String> rows = new ArrayList<>();
         for (LibraryState.BundleOption opt : LibraryState.get().getBundleOptions()) {
@@ -309,15 +282,10 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
         int visible = Math.min(rows.size(), DROP_MAX_ROWS);
         int h = visible * DROP_ROW_H + 2;
 
-        // Text is batched and flushed at the end of the frame, so button labels
-        // drawn earlier would otherwise appear on top of this panel even though it
-        // is drawn later. Flush the pending text, then raise the Z layer so both
-        // the panel and its own text sit above the form.
         graphics.flush();
         graphics.pose().pushPose();
         graphics.pose().translate(0, 0, 300);
 
-        // Opaque so the form behind it does not bleed through the list.
         graphics.fill(dropdownX, dropdownY, dropdownX + FIELD_W, dropdownY + h,
                 GuiColors.BOTTOM_BAR_BG);
         drawBorder(graphics, dropdownX, dropdownY, FIELD_W, h, GuiColors.BORDER_SEPARATOR);
@@ -347,8 +315,6 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
                     dropdownX + FIELD_W - 30, dropdownY + h - 10, GuiColors.TEXT_DIM, false);
         }
 
-        // Flush while still translated so this panel's text lands on the raised
-        // layer rather than being deferred back down to the default one.
         graphics.flush();
         graphics.pose().popPose();
     }
@@ -377,8 +343,6 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
                 if (isOver((int) mouseX, (int) mouseY, dropdownX, rowY, FIELD_W, DROP_ROW_H)) {
                     setDropdownOpen(false);
                     if (rowIdx == rows.size() - 1) {
-                        // Create row: keep the form state by coming back to a fresh
-                        // screen with the new bundle preselected.
                         openNewBundle();
                     } else {
                         bundleIndex = rowIdx;
@@ -387,7 +351,6 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
                     return true;
                 }
             }
-            // Clicking anywhere else dismisses, and does nothing else.
             setDropdownOpen(false);
             return true;
         }
@@ -406,10 +369,6 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
     }
 
-    /**
-     * Opens the bundle creator, preserving what has been typed so far and
-     * selecting the new bundle on return.
-     */
     private void openNewBundle() {
         pendingReopen = true;
         pendingImages = new ArrayList<>(images);
@@ -419,7 +378,6 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
         pendingBundleIndex = bundleIndex;
 
         Minecraft.getInstance().setScreen(new NewBundleScreen(new UploadScreen(source, journey), id -> {
-            // Select the freshly created bundle by id once the library refreshes.
             List<LibraryState.BundleOption> opts = LibraryState.get().getBundleOptions();
             for (int i = 0; i < opts.size(); i++) {
                 if (id.equals(opts.get(i).id())) {
@@ -432,7 +390,6 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
 
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        // Skip default
     }
 
     @Override
@@ -441,7 +398,6 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
             Minecraft.getInstance().setScreen(new LibraryScreen(journey));
             return true;
         }
-        // Enter in the title field submits
         if ((keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER)
                 && titleField != null && titleField.isFocused()) {
             doUpload();

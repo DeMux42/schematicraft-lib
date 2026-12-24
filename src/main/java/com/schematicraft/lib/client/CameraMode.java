@@ -24,13 +24,8 @@ public class CameraMode {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static boolean eventsRegistered = false;
     private static final int ESC_KEY = 256;
-    private static final int CAPTURE_COOLDOWN_TICKS = 20; // 1 second at 20 TPS
-    private static final int FLASH_DURATION_TICKS = 15; // ~0.75 seconds
-    /**
-     * Must match the server upload contract. The In-Game upload endpoint accepts
-     * at most 5 images and rejects the whole request with 413 beyond that, so
-     * capturing more here would fail at upload time.
-     */
+    private static final int CAPTURE_COOLDOWN_TICKS = 20;
+    private static final int FLASH_DURATION_TICKS = 15;
     private static final int MAX_IMAGES = 5;
 
     private static boolean active = false;
@@ -41,8 +36,8 @@ public class CameraMode {
     private static int captureCount = 0;
     private static int tickCounter = 0;
     private static boolean pendingCapture = false;
-    private static long lastCaptureTimeMs = 0; // Debounce based on wall clock, not ticks
-    private static final long CAPTURE_COOLDOWN_MS = 1000; // 1 second
+    private static long lastCaptureTimeMs = 0;
+    private static final long CAPTURE_COOLDOWN_MS = 1000;
 
     public static void registerEvents() {
         if (eventsRegistered) return;
@@ -89,8 +84,6 @@ public class CameraMode {
     public static void onRenderGuiLayer(RenderGuiLayerEvent.Post event) {
         if (!active) return;
 
-        // When a capture is pending, skip drawing the overlay so the framebuffer is clean,
-        // then grab the screenshot from the clean frame.
         if (pendingCapture) {
             pendingCapture = false;
             captureScreenshot();
@@ -108,38 +101,32 @@ public class CameraMode {
         int w = mc.getWindow().getGuiScaledWidth();
         int h = mc.getWindow().getGuiScaledHeight();
 
-        // Camera border
         int bc = 0x40FFFFFF;
         g.fill(0, 0, w, 2, bc);
         g.fill(0, h - 2, w, h, bc);
         g.fill(0, 0, 2, h, bc);
         g.fill(w - 2, 0, w, h, bc);
 
-        // Rule of thirds
         int gc = 0x15FFFFFF;
         g.fill(w / 3, 0, w / 3 + 1, h, gc);
         g.fill(2 * w / 3, 0, 2 * w / 3 + 1, h, gc);
         g.fill(0, h / 3, w, h / 3 + 1, gc);
         g.fill(0, 2 * h / 3, w, 2 * h / 3 + 1, gc);
 
-        // Crosshair
         int cx = w / 2, cy = h / 2;
         g.fill(cx - 8, cy, cx + 8, cy + 1, 0x40FFFFFF);
         g.fill(cx, cy - 8, cx + 1, cy + 8, 0x40FFFFFF);
 
-        // Flash effect (fades out over FLASH_DURATION_TICKS)
         if (flashTimer > 0) {
             int alpha = Math.min(255, flashTimer * (200 / FLASH_DURATION_TICKS));
             g.fill(0, 0, w, h, (alpha << 24) | 0xFFFFFF);
             flashTimer--;
 
-            // "Captured!" text during flash
             if (flashTimer > FLASH_DURATION_TICKS / 2) {
                 g.drawCenteredString(font, "\u00a7aCaptured!", w / 2, h / 2 - 4, 0xFFFFFF);
             }
         }
 
-        // Bottom instruction bar
         g.fill(0, h - 22, w, h - 2, 0x80000000);
         String msg;
         if (inCooldown) {
@@ -153,7 +140,6 @@ public class CameraMode {
         }
         g.drawCenteredString(font, msg, w / 2, h - 18, 0xFFFFFF);
 
-        // Count badge
         if (captureCount > 0) {
             String badge = "\u00a7a\u2713 " + captureCount;
             int bw = font.width(badge) + 8;
@@ -172,7 +158,6 @@ public class CameraMode {
         if (pendingCapture) return;
         if (captureCount >= MAX_IMAGES) return;
 
-        // Schedule capture on next render frame (overlay will be hidden for a clean screenshot)
         pendingCapture = true;
     }
 

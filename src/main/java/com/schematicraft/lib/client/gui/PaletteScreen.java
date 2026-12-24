@@ -27,7 +27,6 @@ import java.util.List;
 public class PaletteScreen extends Screen implements SchematicraftScreen {
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    // Layout
     private static final int COLS = 4;
     private static final int CARD_GAP = 6;
     private static final int CARD_PADDING = 8;
@@ -36,7 +35,6 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
     private static final int MAPPING_ROW_H = 14;
     private static final int MAX_VISIBLE_MAPPINGS = 6;
 
-    // State
     private final SchematicEntry schematic;
     private final EditorJourney journey;
     private final TargetDevice targetDevice;
@@ -44,18 +42,15 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
     private int selectedIndex = -1;
     private boolean loading = true;
     private String errorMessage = null;
-    /** Transient message for a failed download or load. Keeps the grid visible. */
     private String statusText = "";
     private int scrollOffset = 0;
     private int maxScroll = 0;
 
-    // Computed layout
     private int gridTop;
     private int gridBottom;
     private int cardW;
     private int cardH;
 
-    // Buttons
     private Button applyButton;
     private Button backButton;
 
@@ -114,7 +109,6 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
             Minecraft.getInstance().execute(() -> {
                 loading = false;
                 String msg = SchematiCraftAPIWrapper.rootMessage(ex);
-                // Treat 404 or connection errors as "no palettes"
                 if (msg.contains("404") || msg.contains("EOF") || msg.contains("Connection")) {
                     palettes = new ArrayList<>();
                     LOGGER.debug("Palette load unavailable ({}), showing empty list", msg);
@@ -151,7 +145,6 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
         graphics.fill(0, this.height - FOOTER_H, this.width, this.height - FOOTER_H + 1,
                 GuiColors.BORDER_SEPARATOR);
 
-        // Failure message sits above the footer so the palette grid stays visible.
         if (!statusText.isEmpty()) {
             graphics.drawCenteredString(this.font, statusText,
                     this.width / 2, this.height - FOOTER_H - 12, GuiColors.ERROR);
@@ -169,7 +162,6 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
 
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        // Skip default
     }
 
     private void renderHeader(GuiGraphics graphics) {
@@ -240,8 +232,6 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
         }
     }
 
-    // --- Input ---
-
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (mouseY >= gridTop && mouseY < gridBottom && button == 0) {
@@ -280,8 +270,6 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
     @Override
     public boolean isPauseScreen() { return false; }
 
-    // --- Actions ---
-
     private void downloadWithPalette() {
         if (selectedIndex < 0 || selectedIndex >= palettes.size()) return;
         if (!targetDevice.isAvailable()) return;
@@ -293,8 +281,6 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
         applyButton.active = false;
         applyButton.setMessage(Component.literal("Downloading..."));
 
-        // Request the format and editor for the resolved target device so palette
-        // apply works for every editor, not just Building Gadgets.
         SchematiCraftAPIWrapper.get().downloadSchematicWithPalette(
                         schematic.id(), palette.id(),
                         targetDevice.getDownloadFormat(), targetDevice.getDownloadEditor())
@@ -339,8 +325,6 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
             return null;
         });
     }
-
-    // --- Helpers ---
 
     private int getCardIndexAt(double mouseX, double mouseY) {
         int relY = (int) mouseY - gridTop - CARD_PADDING + scrollOffset;
