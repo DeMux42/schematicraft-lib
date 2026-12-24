@@ -58,6 +58,17 @@ public final class IngameDownloadCheck {
         eq("Download quota exceeded.", IngameDownload.failure(402, ""));
         eq("HTTP 500: Internal error", IngameDownload.failure(500, "Internal\n  error"));
 
+        String refusal = "{\"statusCode\":429,\"message\":\"Rate limit\\n exceeded\"}";
+        eq("Rate limit exceeded", IngameDownload.failure(429, refusal));
+        eq("Rate limit exceeded", IngameDownload.failure(402, refusal));
+        eq("Rate limit exceeded", IngameDownload.failure(413, refusal));
+        eq(null, IngameDownload.serverWords(500, refusal));
+        eq("Too many requests. Wait a moment.", IngameDownload.failure(429, null));
+        eq("Too many requests. Wait a moment.", IngameDownload.failure(429, "<html>Slow down</html>"));
+        eq("Download quota exceeded.", IngameDownload.failure(402, "{\"message\":[\"a\"]}"));
+        eq("Download quota exceeded.", IngameDownload.failure(402, "{\"message\":\"  \"}"));
+        eq("HTTP 413: <html>", IngameDownload.failure(413, "<html>"));
+
         // Found through the futures that wrap it.
         IngameDownload.Loss wrapped = IngameDownload.lossOf(new CompletionException(
                 new RuntimeException(new IngameDownload.ConfirmLoss(loss))));

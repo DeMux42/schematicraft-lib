@@ -73,6 +73,7 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
 
     @Override
     protected void init() {
+        SchematiCraftAPIWrapper.get().siteLimits();
         super.init();
 
         // Restore state after returning from camera mode

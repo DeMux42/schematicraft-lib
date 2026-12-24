@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
@@ -127,10 +128,27 @@ public final class IngameDownload {
     public static String failure(int status, @Nullable String body) {
         return switch (status) {
             case 409 -> "Schematic is still being analyzed. Try again in a moment.";
-            case 402 -> "Download quota exceeded.";
-            case 429 -> "Too many requests. Wait a moment.";
+            case 402 -> Objects.requireNonNullElse(serverWords(status, body), "Download quota exceeded.");
+            case 413 -> Objects.requireNonNullElse(serverWords(status, body),
+                    "HTTP " + status + ": " + plain(body == null ? "" : body, 500));
+            case 429 -> Objects.requireNonNullElse(serverWords(status, body), "Too many requests. Wait a moment.");
             default -> "HTTP " + status + ": " + plain(body == null ? "" : body, 500);
         };
+    }
+
+    @Nullable
+    public static String serverWords(int status, @Nullable String body) {
+        if (body == null || (status != 402 && status != 413 && status != 429)) return null;
+        try {
+            JsonElement root = JsonParser.parseString(body);
+            if (!root.isJsonObject()) return null;
+            String message = string(root.getAsJsonObject().get("message"));
+            if (message == null) return null;
+            String words = plain(message, MAX_MESSAGE_CHARS);
+            return words.isEmpty() ? null : words;
+        } catch (JsonParseException e) {
+            return null;
+        }
     }
 
     /**

@@ -51,7 +51,13 @@ tasks.register('selfCheck', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.schematicraft.lib.core.IngameDownloadCheck'
 }
-tasks.named('check') { dependsOn 'selfCheck' }
+tasks.register('siteLimitsCheck', JavaExec) {
+    description = 'Checks how the site limits answer is read.'
+    group = 'verification'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.schematicraft.lib.core.SiteLimitsCheck'
+}
+tasks.named('check') { dependsOn 'selfCheck', 'siteLimitsCheck' }
 
 publishing {
     publications {

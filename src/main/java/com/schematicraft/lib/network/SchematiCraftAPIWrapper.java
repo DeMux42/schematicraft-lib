@@ -5,6 +5,7 @@ import com.schematicraft.lib.config.ModConfig;
 import com.schematicraft.lib.core.ApiJsonParser;
 import com.schematicraft.lib.core.IngameDownload;
 import com.schematicraft.lib.core.LibraryState;
+import com.schematicraft.lib.core.SiteLimits;
 import com.mojang.logging.LogUtils;
 import org.slf4j.Logger;
 
@@ -42,6 +43,9 @@ public class SchematiCraftAPIWrapper {
             .connectTimeout(CONNECT_TIMEOUT)
             .build();
 
+    private final SiteLimits siteLimits = new SiteLimits(
+            SchematiCraftAPIWrapper::fetchPublic, System::currentTimeMillis);
+
     private final ExecutorService executor = Executors.newFixedThreadPool(3, r -> {
         Thread t = new Thread(r, "Schematicraft-API");
         t.setDaemon(true);
@@ -70,6 +74,20 @@ public class SchematiCraftAPIWrapper {
     }
 
     public ExecutorService getExecutor() { return executor; }
+
+    public SiteLimits siteLimits() {
+        siteLimits.refresh(ModConfig.getServerUrl());
+        return siteLimits;
+    }
+
+    private static CompletableFuture<String> fetchPublic(String url) {
+        var request = java.net.http.HttpRequest.newBuilder()
+                .uri(java.net.URI.create(url))
+                .timeout(CONNECT_TIMEOUT)
+                .GET().build();
+        return HTTP_CLIENT.sendAsync(request, java.net.http.HttpResponse.BodyHandlers.ofString())
+                .thenApply(response -> response.statusCode() == 200 ? response.body() : "");
+    }
 
     /** Upload an editor-native file without teaching the shared UI its format. */
     public CompletableFuture<Boolean> uploadFile(
@@ -351,7 +369,7 @@ public class SchematiCraftAPIWrapper {
         var response = HTTP_CLIENT.send(
                 request, java.net.http.HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() >= 400) {
-            throw new RuntimeException("HTTP " + response.statusCode() + ": " + truncate(response.body()));
+            throw new RuntimeException(httpFailure(response.statusCode(), response.body()));
         }
         return response.body();
     }
@@ -367,9 +385,14 @@ public class SchematiCraftAPIWrapper {
         var response = HTTP_CLIENT.send(
                 request, java.net.http.HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() >= 400) {
-            throw new RuntimeException("HTTP " + response.statusCode() + ": " + truncate(response.body()));
+            throw new RuntimeException(httpFailure(response.statusCode(), response.body()));
         }
         return response.body();
+    }
+
+    private static String httpFailure(int status, String body) {
+        String words = IngameDownload.serverWords(status, body);
+        return words != null ? words : "HTTP " + status + ": " + truncate(body);
     }
 
     /** Maximum remote error text carried into an exception message. */
@@ -395,6 +418,10 @@ public class SchematiCraftAPIWrapper {
     public static String rootMessage(Throwable ex) {
         Throwable c = ex;
         while (c.getCause() != null) c = c.getCause();
+        if (c instanceof SchematiCraftAPI.APIException refused) {
+            String words = IngameDownload.serverWords(refused.statusCode, refused.body);
+            if (words != null) return words;
+        }
         return c.getMessage() != null ? c.getMessage() : c.getClass().getSimpleName();
     }
 

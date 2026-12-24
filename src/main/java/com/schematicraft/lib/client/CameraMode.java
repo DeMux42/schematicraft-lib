@@ -3,6 +3,7 @@ package com.schematicraft.lib.client;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
+import com.schematicraft.lib.network.SchematiCraftAPIWrapper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -26,12 +27,8 @@ public class CameraMode {
     private static final int ESC_KEY = 256;
     private static final int CAPTURE_COOLDOWN_TICKS = 20; // 1 second at 20 TPS
     private static final int FLASH_DURATION_TICKS = 15; // ~0.75 seconds
-    /**
-     * Must match the server upload contract. The In-Game upload endpoint accepts
-     * at most 5 images and rejects the whole request with 413 beyond that, so
-     * capturing more here would fail at upload time.
-     */
-    private static final int MAX_IMAGES = 5;
+    private static final int DEFAULT_MAX_IMAGES = 5;
+    private static int maxImages = DEFAULT_MAX_IMAGES;
 
     private static boolean active = false;
     private static List<Path> capturedImages;
@@ -58,6 +55,8 @@ public class CameraMode {
         active = true;
         capturedImages = images;
         captureCount = images.size();
+        maxImages = SchematiCraftAPIWrapper.get().siteLimits()
+                .value("count.upload.images", DEFAULT_MAX_IMAGES);
         onFinished = finished;
         lastCaptureTimeMs = 0;
         tickCounter = 0;
@@ -144,12 +143,12 @@ public class CameraMode {
         String msg;
         if (inCooldown) {
             msg = "\u00a7aSaved!  \u00a78|\u00a77  Move to a new angle...";
-        } else if (captureCount >= MAX_IMAGES) {
-            msg = "\u00a7e" + MAX_IMAGES + "/" + MAX_IMAGES + " max reached  \u00a78|\u00a77  Esc to finish";
+        } else if (captureCount >= maxImages) {
+            msg = "\u00a7e" + maxImages + "/" + maxImages + " max reached  \u00a78|\u00a77  Esc to finish";
         } else if (captureCount == 0) {
             msg = "\u00a7fClick \u00a77to capture  \u00a78|\u00a77  Esc \u00a77when done";
         } else {
-            msg = "\u00a7a" + captureCount + "/" + MAX_IMAGES + "  \u00a78|\u00a77  Click for more  \u00a78|\u00a77  Esc to finish";
+            msg = "\u00a7a" + captureCount + "/" + maxImages + "  \u00a78|\u00a77  Click for more  \u00a78|\u00a77  Esc to finish";
         }
         g.drawCenteredString(font, msg, w / 2, h - 18, 0xFFFFFF);
 
@@ -170,7 +169,7 @@ public class CameraMode {
 
         if ((System.currentTimeMillis() - lastCaptureTimeMs) < CAPTURE_COOLDOWN_MS) return;
         if (pendingCapture) return;
-        if (captureCount >= MAX_IMAGES) return;
+        if (captureCount >= maxImages) return;
 
         // Schedule capture on next render frame (overlay will be hidden for a clean screenshot)
         pendingCapture = true;
