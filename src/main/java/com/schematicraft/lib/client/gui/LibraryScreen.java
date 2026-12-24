@@ -424,7 +424,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                         discoverInFlight = null;
                         String msg = SchematiCraftAPIWrapper.rootMessage(ex);
                         // Rate limiting is expected if someone hammers search.
-                        if (msg.contains("429")) {
+                        if (IngameDownload.rateLimited(ex)) {
                             msg = "Too many searches, wait a moment";
                         }
                         discover.setError(msg);

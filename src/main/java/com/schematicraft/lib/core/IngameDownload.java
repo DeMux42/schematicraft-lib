@@ -131,9 +131,25 @@ public final class IngameDownload {
             case 402 -> Objects.requireNonNullElse(serverWords(status, body), "Download quota exceeded.");
             case 413 -> Objects.requireNonNullElse(serverWords(status, body),
                     "HTTP " + status + ": " + plain(body == null ? "" : body, 500));
-            case 429 -> Objects.requireNonNullElse(serverWords(status, body), "Too many requests. Wait a moment.");
+            case 429 -> "Too many requests. Wait a moment.";
             default -> "HTTP " + status + ": " + plain(body == null ? "" : body, 500);
         };
+    }
+
+    public static final class Refused extends RuntimeException {
+        private final int status;
+
+        public Refused(int status, String message) {
+            super(message);
+            this.status = status;
+        }
+    }
+
+    public static boolean rateLimited(@Nullable Throwable ex) {
+        for (Throwable c = ex; c != null; c = c.getCause()) {
+            if (c instanceof Refused refused) return refused.status == 429;
+        }
+        return false;
     }
 
     @Nullable

@@ -59,7 +59,12 @@ public final class IngameDownloadCheck {
         eq("HTTP 500: Internal error", IngameDownload.failure(500, "Internal\n  error"));
 
         String refusal = "{\"statusCode\":429,\"message\":\"Rate limit\\n exceeded\"}";
-        eq("Rate limit exceeded", IngameDownload.failure(429, refusal));
+        eq("Too many requests. Wait a moment.", IngameDownload.failure(429, refusal));
+        eq("Rate limit exceeded", IngameDownload.serverWords(429, refusal));
+        eq(true, IngameDownload.rateLimited(new CompletionException(
+                new RuntimeException(new IngameDownload.Refused(429, "Rate limit exceeded")))));
+        eq(false, IngameDownload.rateLimited(new IngameDownload.Refused(500, "HTTP 500: 429")));
+        eq(false, IngameDownload.rateLimited(new RuntimeException("429")));
         eq("Rate limit exceeded", IngameDownload.failure(402, refusal));
         eq("Rate limit exceeded", IngameDownload.failure(413, refusal));
         eq(null, IngameDownload.serverWords(500, refusal));

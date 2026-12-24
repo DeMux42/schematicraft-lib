@@ -369,7 +369,7 @@ public class SchematiCraftAPIWrapper {
         var response = HTTP_CLIENT.send(
                 request, java.net.http.HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() >= 400) {
-            throw new RuntimeException(httpFailure(response.statusCode(), response.body()));
+            throw httpFailure(response.statusCode(), response.body());
         }
         return response.body();
     }
@@ -385,14 +385,15 @@ public class SchematiCraftAPIWrapper {
         var response = HTTP_CLIENT.send(
                 request, java.net.http.HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() >= 400) {
-            throw new RuntimeException(httpFailure(response.statusCode(), response.body()));
+            throw httpFailure(response.statusCode(), response.body());
         }
         return response.body();
     }
 
-    private static String httpFailure(int status, String body) {
+    private static IngameDownload.Refused httpFailure(int status, String body) {
         String words = IngameDownload.serverWords(status, body);
-        return words != null ? words : "HTTP " + status + ": " + truncate(body);
+        return new IngameDownload.Refused(status,
+                words != null ? words : "HTTP " + status + ": " + truncate(body));
     }
 
     /** Maximum remote error text carried into an exception message. */
