@@ -443,6 +443,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         pendingTooltip = null;
+        syncGrid();
         arrange();
 
         graphics.fill(0, 0, this.width, this.height, GuiColors.SCREEN_BG);
@@ -650,7 +651,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
 
         if (gridState.isDiscover()) {
             DiscoverState d = DiscoverState.get();
-            if (d.isLoading()) {
+            if (!d.isLoaded()) {
                 graphics.drawCenteredString(this.font, "Loading public schematics...",
                         cx, cy, GuiColors.TEXT_SECONDARY);
             } else if (!d.getQuery().isEmpty()) {
