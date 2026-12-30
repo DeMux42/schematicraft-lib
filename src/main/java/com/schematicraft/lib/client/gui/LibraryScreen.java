@@ -324,9 +324,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
 
         gridState.refresh();
         gridState.setViewHeight(gridViewHeight());
-        if (gridState.isDiscover() && gridState.getSelectedIndex() < 0) {
-            gridState.setSelectedIndex(0);
-        }
+        if (gridState.getSelectedIndex() < 0) gridState.setSelectedIndex(0);
         if (libraryChanged) endLibraryProgress(library);
         return true;
     }
@@ -576,9 +574,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         tileClicks.reset();
         gridState.clearStatus();
         showScopeText();
-        if (gridState.isDiscover() && gridState.getSelectedIndex() < 0) {
-            gridState.setSelectedIndex(0);
-        }
+        if (gridState.getSelectedIndex() < 0) gridState.setSelectedIndex(0);
     }
 
     private void showScopeText() {
