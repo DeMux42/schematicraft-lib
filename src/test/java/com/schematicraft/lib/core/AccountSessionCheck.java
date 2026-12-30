@@ -161,6 +161,8 @@ public final class AccountSessionCheck {
                 kind(new SchematiCraftAPI.APIException("no", "", 401)));
         CHECKS.eq("401 from a direct call", ApiFailure.Kind.INVALID_KEY,
                 kind(new ApiFailure.HttpStatus(401, "no")));
+        CHECKS.eq("403 keeps the key", ApiFailure.Kind.OTHER,
+                kind(new ApiFailure.HttpStatus(403, "blocked")));
         CHECKS.eq("429 is throttling", ApiFailure.Kind.THROTTLED,
                 kind(new ApiFailure.HttpStatus(429, "slow")));
         CHECKS.eq("429 from the client is throttling", ApiFailure.Kind.THROTTLED,

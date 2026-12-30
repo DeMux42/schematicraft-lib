@@ -33,7 +33,7 @@ public record ApiFailure(Kind kind, String message) {
 
     private static ApiFailure ofStatus(int status, String message) {
         return switch (status) {
-            case 401, 403 -> new ApiFailure(Kind.INVALID_KEY, message);
+            case 401 -> new ApiFailure(Kind.INVALID_KEY, message);
             case 429 -> new ApiFailure(Kind.THROTTLED, IngameDownload.failure(429, null));
             default -> new ApiFailure(status >= 500 ? Kind.UNAVAILABLE : Kind.OTHER, message);
         };
