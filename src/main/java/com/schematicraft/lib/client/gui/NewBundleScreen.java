@@ -1,6 +1,8 @@
 package com.schematicraft.lib.client.gui;
 
 import com.mojang.logging.LogUtils;
+import com.schematicraft.lib.client.ClientAccount;
+import com.schematicraft.lib.core.ApiJsonParser;
 import com.schematicraft.lib.network.SchematiCraftAPIWrapper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -26,6 +28,8 @@ public class NewBundleScreen extends Screen implements SchematicraftScreen {
     private String statusText = "";
     private int statusColor = GuiColors.TEXT_DIM;
     private boolean submitting = false;
+    private boolean created = false;
+    @Nullable private String createdId = null;
 
     public NewBundleScreen(@Nullable Screen parent, @Nullable Consumer<String> onCreated) {
         super(Component.literal("New Bundle"));
@@ -46,11 +50,14 @@ public class NewBundleScreen extends Screen implements SchematicraftScreen {
         nameField.setHint(Component.literal("Bundle name"));
         nameField.setCanLoseFocus(false);
         nameField.setFocused(true);
+        nameField.setEditable(!created);
         this.addRenderableWidget(nameField);
         this.setInitialFocus(nameField);
 
-        createButton = Button.builder(Component.literal("Create"), b -> submit())
+        createButton = Button.builder(
+                Component.literal(created ? LibraryScreen.RETRY_LABEL : "Create"), b -> submit())
                 .bounds(centerX - FIELD_W / 2, y + 26, FIELD_W / 2 - 2, 20).build();
+        createButton.active = !submitting;
         this.addRenderableWidget(createButton);
 
         this.addRenderableWidget(Button.builder(Component.literal("Cancel"),
@@ -60,6 +67,10 @@ public class NewBundleScreen extends Screen implements SchematicraftScreen {
 
     private void submit() {
         if (submitting) return;
+        if (created) {
+            refreshAndClose();
+            return;
+        }
         String name = nameField.getValue().trim();
         if (name.isEmpty()) {
             statusText = "Name required";
@@ -72,15 +83,18 @@ public class NewBundleScreen extends Screen implements SchematicraftScreen {
         statusText = "Creating...";
         statusColor = GuiColors.INFO;
 
+        long session = ClientAccount.session().generation();
         SchematiCraftAPIWrapper.get().createBundle(name, null)
                 .thenAccept(json -> Minecraft.getInstance().execute(() -> {
-                    String id = com.schematicraft.lib.core.ApiJsonParser.parseBundleId(json);
-                    LOGGER.info("Created bundle {} ({})", name, id);
-                    SchematiCraftAPIWrapper.get().refreshLibrary()
-                            .thenRun(() -> Minecraft.getInstance().execute(() -> {
-                                if (onCreated != null && id != null) onCreated.accept(id);
-                                close();
-                            }));
+                    if (!ClientAccount.session().isCurrent(session)) return;
+                    created = true;
+                    nameField.setEditable(false);
+                    try {
+                        createdId = ApiJsonParser.parseBundleId(json);
+                    } catch (RuntimeException e) {
+                        LOGGER.warn("Created a bundle without a readable id");
+                    }
+                    refreshAndClose();
                 }))
                 .exceptionally(ex -> {
                     Minecraft.getInstance().execute(() -> {
@@ -91,6 +105,30 @@ public class NewBundleScreen extends Screen implements SchematicraftScreen {
                     });
                     return null;
                 });
+    }
+
+    private void refreshAndClose() {
+        submitting = true;
+        createButton.active = false;
+        statusText = "Creating...";
+        statusColor = GuiColors.INFO;
+
+        long session = ClientAccount.session().generation();
+        SchematiCraftAPIWrapper.get().refreshLibrary().whenComplete((done, ex) ->
+                Minecraft.getInstance().execute(() -> {
+                    submitting = false;
+                    if (ex != null) {
+                        createButton.setMessage(Component.literal(LibraryScreen.RETRY_LABEL));
+                        createButton.active = true;
+                        statusText = "Load failed: " + SchematiCraftAPIWrapper.rootMessage(ex);
+                        statusColor = GuiColors.ERROR;
+                        return;
+                    }
+                    if (!ClientAccount.session().isCurrent(session)
+                            || Minecraft.getInstance().screen != this) return;
+                    if (onCreated != null && createdId != null) onCreated.accept(createdId);
+                    close();
+                }));
     }
 
     private void close() {

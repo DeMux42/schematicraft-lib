@@ -44,7 +44,7 @@ tasks.register('selfCheck', JavaExec) {
     description = 'Runs the library checks that need no game.'
     group = 'verification'
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'com.schematicraft.lib.core.IngameDownloadCheck'
+    mainClass = 'com.schematicraft.lib.SelfChecks'
 }
 tasks.named('check') { dependsOn 'selfCheck' }
 

@@ -1,0 +1,11 @@
+package com.schematicraft.lib;
+
+import com.schematicraft.lib.core.AccountSessionCheck;
+import com.schematicraft.lib.core.IngameDownloadCheck;
+
+public final class SelfChecks {
+    public static void main(String[] args) {
+        IngameDownloadCheck.main(args);
+        AccountSessionCheck.main(args);
+    }
+}

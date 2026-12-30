@@ -1,0 +1,52 @@
+package com.schematicraft.lib.core;
+
+import com.schematicraft.api.SchematiCraftAPI;
+
+import java.io.IOException;
+
+public record ApiFailure(Kind kind, String message) {
+    public enum Kind { INVALID_KEY, THROTTLED, UNAVAILABLE, OTHER }
+
+    public static final class HttpStatus extends RuntimeException {
+        public final int status;
+
+        public HttpStatus(int status, String body) {
+            super("HTTP " + status + ": " + body);
+            this.status = status;
+        }
+    }
+
+    public static ApiFailure of(Throwable ex) {
+        Throwable root = root(ex);
+        if (root instanceof SchematiCraftAPI.QuotaExceededException) {
+            return new ApiFailure(Kind.OTHER, rootMessage(ex));
+        }
+        if (root instanceof SchematiCraftAPI.APIException api) {
+            return ofStatus(api.statusCode, rootMessage(ex));
+        }
+        if (root instanceof HttpStatus http) {
+            return ofStatus(http.status, rootMessage(ex));
+        }
+        return new ApiFailure(root instanceof IOException ? Kind.UNAVAILABLE : Kind.OTHER,
+                rootMessage(ex));
+    }
+
+    private static ApiFailure ofStatus(int status, String message) {
+        return switch (status) {
+            case 401, 403 -> new ApiFailure(Kind.INVALID_KEY, message);
+            case 429 -> new ApiFailure(Kind.THROTTLED, IngameDownload.failure(429, null));
+            default -> new ApiFailure(status >= 500 ? Kind.UNAVAILABLE : Kind.OTHER, message);
+        };
+    }
+
+    public static String rootMessage(Throwable ex) {
+        Throwable root = root(ex);
+        return root.getMessage() != null ? root.getMessage() : root.getClass().getSimpleName();
+    }
+
+    private static Throwable root(Throwable ex) {
+        Throwable root = ex;
+        while (root.getCause() != null) root = root.getCause();
+        return root;
+    }
+}

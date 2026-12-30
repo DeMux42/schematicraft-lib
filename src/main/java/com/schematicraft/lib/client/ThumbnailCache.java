@@ -55,6 +55,7 @@ public class ThumbnailCache {
     private final LinkedHashMap<String, CacheEntry> cache = new LinkedHashMap<>(16, 0.75f, true);
     private final Object cacheLock = new Object();
     private long cachedBytes = 0L;
+    private volatile int generation = 0;
 
     private final Map<String, Boolean> pendingMap = new ConcurrentHashMap<>();
 
@@ -81,9 +82,10 @@ public class ThumbnailCache {
         if (existing != null) return existing;
 
         if (pendingMap.putIfAbsent(schematicId, true) == null) {
+            int requested = generation;
             executor.submit(() -> {
                 try {
-                    downloadAndRegister(schematicId, url);
+                    if (requested == generation) downloadAndRegister(schematicId, url, requested);
                 } finally {
                     pendingMap.remove(schematicId);
                 }
@@ -102,6 +104,7 @@ public class ThumbnailCache {
     public void registerLocalFile(String key, Path filePath) {
         if (lookup(key) != null) return;
         if (pendingMap.putIfAbsent(key, true) != null) return;
+        int requested = generation;
 
         executor.submit(() -> {
             try {
@@ -110,7 +113,7 @@ public class ThumbnailCache {
                     LOGGER.debug("Local thumbnail {} is too large to cache", key);
                     return;
                 }
-                registerImageBytes(key, Files.readAllBytes(filePath));
+                registerImageBytes(key, Files.readAllBytes(filePath), requested);
             } catch (Exception e) {
                 LOGGER.debug("Failed to register local file {}: {}", key, e.getMessage());
             } finally {
@@ -125,6 +128,7 @@ public class ThumbnailCache {
 
     public void clear() {
         List<ResourceLocation> toRelease;
+        generation++;
         synchronized (cacheLock) {
             toRelease = new ArrayList<>(cache.size());
             for (CacheEntry entry : cache.values()) {
@@ -144,11 +148,11 @@ public class ThumbnailCache {
         }
     }
 
-    private void downloadAndRegister(String schematicId, String url) {
+    private void downloadAndRegister(String schematicId, String url, int requested) {
         try {
             byte[] body = fetchBounded(url);
             if (body != null) {
-                registerImageBytes(schematicId, body);
+                registerImageBytes(schematicId, body, requested);
             }
         } catch (Exception e) {
             LOGGER.debug("Thumbnail download error for {}: {}", schematicId, e.getMessage());
@@ -291,7 +295,7 @@ public class ThumbnailCache {
         return false;
     }
 
-    private void registerImageBytes(String key, byte[] imageData) {
+    private void registerImageBytes(String key, byte[] imageData, int requested) {
         if (imageData == null || imageData.length == 0) {
             return;
         }
@@ -318,6 +322,10 @@ public class ThumbnailCache {
             }
 
             Minecraft.getInstance().execute(() -> {
+                if (requested != generation) {
+                    nativeImage.close();
+                    return;
+                }
                 try {
                     DynamicTexture texture = new DynamicTexture(nativeImage);
                     ResourceLocation loc = Minecraft.getInstance().getTextureManager()

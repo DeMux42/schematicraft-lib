@@ -2,8 +2,10 @@ package com.schematicraft.lib.client.gui;
 
 import com.mojang.logging.LogUtils;
 import com.schematicraft.lib.client.CameraMode;
+import com.schematicraft.lib.client.ClientAccount;
 import com.schematicraft.lib.client.ThumbnailCache;
 import com.schematicraft.lib.config.ModConfig;
+import com.schematicraft.lib.core.ApiFailure;
 import com.schematicraft.lib.core.BundleEntry;
 import com.schematicraft.lib.core.DiscoverState;
 import com.schematicraft.lib.core.IngameDownload;
@@ -12,6 +14,7 @@ import com.schematicraft.lib.core.SchematicEntry;
 import com.schematicraft.lib.network.SchematiCraftAPIWrapper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -61,6 +64,10 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     private static final String PLUS_LABEL = "+";
     private static final int SEARCH_DEBOUNCE_MS = 150;
     private static final int DOUBLE_CLICK_MS = 400;
+    static final String RETRY_LABEL = "Press Enter to try again";
+    private static final int RETRY_PAD = 12;
+    private static final int RETRY_H = 20;
+    private static final int FAILURE_STRIP_H = 36;
 
     private int gridTop;
     private int gridBottom;
@@ -77,6 +84,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     private final TargetDevice targetDevice;
 
     private EditBox searchField;
+    private Button retryButton;
 
     private long lastSearchKeystroke = 0;
     private String pendingSearchText = null;
@@ -98,7 +106,10 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
 
     private final List<int[]> bundleTabBounds = new ArrayList<>();
 
-    private boolean gridSynced = false;
+    private long libraryRevision = -1;
+    private long discoverRevision = -1;
+    private long accountGeneration = ClientAccount.session().generation();
+    private boolean announceLibrary = false;
 
     private int discoverTabX = -1, discoverTabW = 0;
     private int libraryTabX = -1, libraryTabW = 0;
@@ -107,9 +118,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     private static final int DISCOVER_MIN_QUERY = 2;
     private String discoverPendingQuery = null;
     private long discoverLastKeystroke = 0;
-    private String discoverInFlight = null;
     private String discoverQueued = null;
-    private boolean discoverSynced = false;
 
     private boolean previewExpanded = false;
 
@@ -167,15 +176,12 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         this.addRenderableWidget(searchField);
         this.setInitialFocus(searchField);
 
-        if (!LibraryState.get().isLibraryLoaded()
-                && !LibraryState.get().isLibraryLoading()
-                && ModConfig.hasApiKey()) {
-            loadLibrary();
-        } else if (LibraryState.get().isLibraryLoaded()) {
-            gridState.onLibraryUpdated();
-            gridSynced = true;
-        }
+        int retryW = this.font.width(RETRY_LABEL) + RETRY_PAD;
+        retryButton = Button.builder(Component.literal(RETRY_LABEL), b -> retryFailedRequest())
+                .bounds((this.width - retryW) / 2, 0, retryW, RETRY_H).build();
 
+        if (LibraryState.get().needsLoad() && ModConfig.hasApiKey()) loadLibrary();
+        gridState.onLibraryUpdated();
         recomputeMaxScroll();
 
         if (pendingCameraReopen) {
@@ -201,9 +207,24 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         handoffStatusDurationMs = durationMs;
     }
 
+    public static void forgetAccount() {
+        handoffStatus = null;
+        clearPendingCameraState();
+        GridState.forgetAccount();
+    }
+
     @Override
     public void tick() {
         super.tick();
+
+        long generation = ClientAccount.session().generation();
+        if (accountGeneration != generation) {
+            accountGeneration = generation;
+            previewExpanded = false;
+            lastPreparedSchematicId = null;
+            clearSearch();
+            gridState.setSelectedIndex(-1);
+        }
 
         syncWithLibraryState();
 
@@ -230,27 +251,28 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
 
     private void syncWithLibraryState() {
         LibraryState state = LibraryState.get();
+        if (state.needsLoad() && ModConfig.hasApiKey()) loadLibrary();
+        if (libraryRevision == state.revision()) return;
 
+        libraryRevision = state.revision();
+        gridState.onLibraryUpdated();
+        recomputeMaxScroll();
+        if (state.isLibraryLoading() || !announceLibrary) return;
+
+        announceLibrary = false;
+        if (gridState.isDiscover()) return;
         if (state.isLibraryLoaded()) {
-            if (!gridSynced) {
-                gridSynced = true;
-                gridState.onLibraryUpdated();
-                recomputeMaxScroll();
-            }
-            return;
-        }
-
-        gridSynced = false;
-        if (!state.isLibraryLoading() && ModConfig.hasApiKey()) {
-            loadLibrary();
+            setStatus(gridState.getSchematicCount() + " schematics loaded",
+                    GuiColors.SUCCESS, 3000);
+        } else {
+            gridState.clearStatus();
         }
     }
 
     private void tickDiscover() {
         DiscoverState discover = DiscoverState.get();
 
-        if (!discover.isLoaded() && !discover.isLoading()
-                && discover.getError() == null && ModConfig.hasApiKey()) {
+        if (discover.needsLoad() && ModConfig.hasApiKey()) {
             fetchDiscover("", 1);
             return;
         }
@@ -265,8 +287,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         }
 
         if (!discover.isLoading()) {
-            if (!discoverSynced) {
-                discoverSynced = true;
+            if (discoverRevision != discover.revision()) {
+                discoverRevision = discover.revision();
                 gridState.rebuildDisplayList();
                 recomputeMaxScroll();
                 if (gridState.getSchematicCount() > 0 && gridState.getSelectedIndex() < 0) {
@@ -287,7 +309,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                 && DiscoverState.get().getError() == null) {
             return;
         }
-        if (discoverInFlight != null) {
+        if (DiscoverState.get().isLoading()) {
             discoverQueued = query;
             return;
         }
@@ -300,9 +322,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         if (!ModConfig.hasApiKey()) return;
 
         DiscoverState discover = DiscoverState.get();
-        discover.beginFetch(query, page);
-        discoverInFlight = query;
-        discoverSynced = false;
+        long ticket = discover.beginFetch(query, page);
+        long session = ClientAccount.session().generation();
         if (page <= 1) {
             setStatus(query.isEmpty() ? "Loading popular schematics..." : "Searching...",
                     GuiColors.INFO, 0);
@@ -311,37 +332,50 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         String sort = query.isEmpty() ? "popular" : null;
 
         SchematiCraftAPIWrapper.get().searchPublic(query, page, sort)
-                .thenAccept(result -> Minecraft.getInstance().execute(() -> {
-                    discoverInFlight = null;
-                    discover.addPage(result.results(), result.page(),
-                            result.hasMore(), result.total());
-                    discoverSynced = false;
+                .whenComplete((result, ex) -> Minecraft.getInstance().execute(() -> {
+                    if (ex != null) {
+                        failDiscover(ticket, session, ApiFailure.of(ex));
+                        return;
+                    }
+                    if (!discover.addPage(ticket, result.results(), result.page(),
+                            result.hasMore(), result.total())) return;
                     if (page <= 1) {
                         setStatus(result.total() + " public schematics",
                                 GuiColors.SUCCESS, 2500);
                     } else {
                         gridState.clearStatus();
                     }
-                }))
-                .exceptionally(ex -> {
-                    Minecraft.getInstance().execute(() -> {
-                        discoverInFlight = null;
-                        String msg = SchematiCraftAPIWrapper.rootMessage(ex);
-                        if (msg.contains("429")) {
-                            msg = "Too many searches, wait a moment";
-                        }
-                        discover.setError(msg);
-                        discoverSynced = false;
-                        setStatus(msg, GuiColors.ERROR, 5000);
-                    });
-                    return null;
-                });
+                }));
+    }
+
+    private void failDiscover(long ticket, long session, ApiFailure failure) {
+        String message = failure.kind() == ApiFailure.Kind.THROTTLED
+                ? "Too many searches, wait a moment" : failure.message();
+        if (!DiscoverState.get().setError(ticket, message)) return;
+        gridState.clearStatus();
+        SchematiCraftAPIWrapper.get().rejectInvalidKey(session, failure);
+    }
+
+    @Nullable
+    private String visibleFailure() {
+        if (!ModConfig.hasApiKey()) return null;
+        if (gridState.isDiscover()) return DiscoverState.get().getError();
+        String error = LibraryState.get().getLibraryError();
+        return error != null ? "Load failed: " + error : null;
+    }
+
+    private void retryFailedRequest() {
+        if (gridState.isDiscover()) {
+            DiscoverState discover = DiscoverState.get();
+            fetchDiscover(discover.getQuery(), discover.getRequestedPage());
+        } else {
+            loadLibrary();
+        }
     }
 
     private void maybeLoadMoreDiscover() {
         DiscoverState discover = DiscoverState.get();
-        if (!gridState.isDiscover() || discover.isLoading() || !discover.hasMore()) return;
-        if (discoverInFlight != null) return;
+        if (!gridState.isDiscover() || !discover.canLoadMore()) return;
 
         if (gridState.getScrollOffset() >= maxScroll - tileTotalH) {
             fetchDiscover(discover.getQuery(), discover.getPage() + 1);
@@ -464,7 +498,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         pendingSearchText = null;
         discoverPendingQuery = null;
         discoverQueued = null;
-        discoverSynced = false;
+        discoverRevision = -1;
         gridState.clearStatus();
 
         if (searchField != null) {
@@ -547,7 +581,10 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         maxScroll = Math.max(0, contentHeight - gridHeight);
         gridState.clampScroll(maxScroll);
 
-        if (displayList.isEmpty()) {
+        String failure = visibleFailure();
+        if (failure != null) {
+            renderFailure(graphics, failure, displayList.isEmpty(), mouseX, mouseY);
+        } else if (displayList.isEmpty()) {
             renderGridPlaceholder(graphics);
         } else if (gridState.isDiscover() && DiscoverState.get().isLoading()) {
             graphics.drawCenteredString(this.font, "Loading more...",
@@ -557,6 +594,20 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         graphics.disableScissor();
 
         renderScrollbar(graphics, mouseX, mouseY);
+    }
+
+    private void renderFailure(GuiGraphics graphics, String failure, boolean gridEmpty,
+                               int mouseX, int mouseY) {
+        int top = gridEmpty
+                ? gridTop + (gridHeight - FAILURE_STRIP_H) / 2
+                : gridBottom - FAILURE_STRIP_H;
+        if (!gridEmpty) {
+            graphics.fill(0, top, this.width - SCROLLBAR_W, gridBottom, GuiColors.STATUS_BAR_BG);
+        }
+        graphics.drawCenteredString(this.font,
+                truncateToWidth(failure, gridWidth), this.width / 2, top + 3, GuiColors.ERROR);
+        retryButton.setY(top + FAILURE_STRIP_H - RETRY_H - 1);
+        retryButton.render(graphics, mouseX, mouseY, 0);
     }
 
     private void renderGridPlaceholder(GuiGraphics graphics) {
@@ -574,11 +625,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             if (d.isLoading()) {
                 graphics.drawCenteredString(this.font, "Loading public schematics...",
                         cx, cy, GuiColors.TEXT_SECONDARY);
-            } else if (d.getError() != null) {
-                graphics.drawCenteredString(this.font, d.getError(), cx, cy - 6,
-                        GuiColors.ERROR);
-                graphics.drawCenteredString(this.font, "Press Enter to try again",
-                        cx, cy + 6, GuiColors.TEXT_DIM);
             } else if (!d.getQuery().isEmpty()) {
                 graphics.drawCenteredString(this.font,
                         "No public schematics match \"" + d.getQuery() + "\"",
@@ -1173,6 +1219,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             }
             if (actionFocus != ACTION_NONE) {
                 activateFocusedAction();
+            } else if (visibleFailure() != null) {
+                retryFailedRequest();
             } else {
                 loadSelectedSchematic();
             }
@@ -1253,6 +1301,10 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             return true;
         }
 
+        if (visibleFailure() != null && retryButton.mouseClicked(mouseX, mouseY, button)) {
+            return true;
+        }
+
         if (mouseY >= gridTop && mouseY < gridBottom
                 && mouseX < this.width - SCROLLBAR_W) {
             int tileIdx = getTileIndexAt(mouseX, mouseY);
@@ -1309,24 +1361,9 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     }
 
     private void loadLibrary() {
-        boolean visible = !gridState.isDiscover();
-        if (visible) setStatus("Loading library...", GuiColors.INFO, 0);
-        SchematiCraftAPIWrapper.get().loadLibrary().thenRun(() -> {
-            Minecraft.getInstance().execute(() -> {
-                gridState.onLibraryUpdated();
-                recomputeMaxScroll();
-                if (!gridState.isDiscover()) {
-                    setStatus(gridState.getSchematicCount() + " schematics loaded",
-                            GuiColors.SUCCESS, 3000);
-                }
-            });
-        }).exceptionally(ex -> {
-            Minecraft.getInstance().execute(() -> {
-                String msg = SchematiCraftAPIWrapper.rootMessage(ex);
-                setStatus("Load failed: " + msg, GuiColors.ERROR, 5000);
-            });
-            return null;
-        });
+        announceLibrary = true;
+        if (!gridState.isDiscover()) setStatus("Loading library...", GuiColors.INFO, 0);
+        SchematiCraftAPIWrapper.get().loadLibrary();
     }
 
     private static String noTargetMessage() {
@@ -1364,6 +1401,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     }
 
     private void download(SchematicEntry selected, LoadLimits limits, boolean confirm) {
+        long session = ClientAccount.session().generation();
         setStatus("Downloading...", GuiColors.INFO, 0);
         SchematiCraftAPIWrapper.get().downloadSchematic(
                 selected.id(), targetDevice.getDownloadFormat(), targetDevice.getDownloadEditor(),
@@ -1371,6 +1409,10 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                 .thenAccept(result -> {
             Minecraft.getInstance().execute(() -> {
                 try {
+                    if (!ClientAccount.session().isCurrent(session)) {
+                        Files.deleteIfExists(result.file);
+                        return;
+                    }
                     long fileBytes = Files.size(result.file);
 
                     if (limits.maxBytes() > 0 && fileBytes > limits.maxBytes()) {
@@ -1439,6 +1481,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             });
         }).exceptionally(ex -> {
             Minecraft.getInstance().execute(() -> {
+                if (!ClientAccount.session().isCurrent(session)) return;
                 IngameDownload.Loss loss = IngameDownload.lossOf(ex);
                 if (loss != null && Minecraft.getInstance().screen == this) {
                     setStatus("", GuiColors.TEXT_DIM, 0);
@@ -1889,5 +1932,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         pendingCameraImages = null;
         pendingCameraSchematicId = null;
         pendingCameraSchematicTitle = null;
+        pendingCameraJourney = null;
     }
 }

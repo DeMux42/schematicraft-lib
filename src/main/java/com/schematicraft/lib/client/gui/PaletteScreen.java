@@ -1,6 +1,7 @@
 package com.schematicraft.lib.client.gui;
 
 import com.mojang.logging.LogUtils;
+import com.schematicraft.lib.client.ClientAccount;
 import com.schematicraft.lib.config.ModConfig;
 import com.schematicraft.lib.core.BlockMapping;
 import com.schematicraft.lib.core.PaletteEntry;
@@ -270,6 +271,7 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
         PaletteEntry palette = palettes.get(selectedIndex);
         LOGGER.info("Downloading schematic {} with palette {}", schematic.id(), palette.id());
 
+        long session = ClientAccount.session().generation();
         statusText = "";
         applyButton.active = false;
         applyButton.setMessage(Component.literal("Downloading..."));
@@ -280,6 +282,10 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
                 .thenAccept(result -> {
             Minecraft.getInstance().execute(() -> {
                 try {
+                    if (!ClientAccount.session().isCurrent(session)) {
+                        java.nio.file.Files.deleteIfExists(result.file);
+                        return;
+                    }
                     byte[] data = java.nio.file.Files.readAllBytes(result.file);
                     java.nio.file.Files.deleteIfExists(result.file);
 

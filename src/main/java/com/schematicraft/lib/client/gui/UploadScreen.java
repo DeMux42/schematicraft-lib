@@ -2,6 +2,7 @@ package com.schematicraft.lib.client.gui;
 
 import com.mojang.logging.LogUtils;
 import com.schematicraft.lib.client.CameraMode;
+import com.schematicraft.lib.client.ClientAccount;
 import com.schematicraft.lib.core.LibraryState;
 import com.schematicraft.lib.network.SchematiCraftAPIWrapper;
 import net.minecraft.client.Minecraft;
@@ -188,6 +189,7 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
         List<LibraryState.BundleOption> opts = LibraryState.get().getBundleOptions();
         String bundleId = bundleIndex < opts.size() ? opts.get(bundleIndex).id() : null;
 
+        long session = ClientAccount.session().generation();
         uploading = true;
         saveButton.active = false;
         statusText = "Uploading...";
@@ -197,15 +199,19 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
                         descField.getValue().trim(), bundleId, new ArrayList<>(images))
                 .thenAccept(isDuplicate -> Minecraft.getInstance().execute(() -> {
                     uploading = false;
+                    String outcome = isDuplicate
+                            ? "Already in your library, skipped: " + title
+                            : "Uploaded: " + title;
+                    int outcomeColor = isDuplicate ? GuiColors.WARNING : GuiColors.SUCCESS;
+                    if (!ClientAccount.session().isCurrent(session)) {
+                        statusText = outcome;
+                        statusColor = outcomeColor;
+                        return;
+                    }
 
-                    LibraryScreen.queueStatus(
-                            isDuplicate
-                                    ? "Already in your library, skipped: " + title
-                                    : "Uploaded: " + title,
-                            isDuplicate ? GuiColors.WARNING : GuiColors.SUCCESS,
-                            4000);
+                    LibraryScreen.queueStatus(outcome, outcomeColor, 4000);
 
-                    clearPendingState();
+                    clearDraft();
 
                     SchematiCraftAPIWrapper.get().refreshLibrary();
                     Minecraft.getInstance().setScreen(new LibraryScreen(journey));
@@ -403,6 +409,10 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
     public boolean isPauseScreen() { return false; }
 
     public static void clearPendingState() {
+        ClientAccount.session().end();
+    }
+
+    public static void clearDraft() {
         pendingReopen = false;
         pendingImages = null;
         pendingTitle = null;

@@ -11,28 +11,22 @@ public class ApiJsonParser {
         List<BundleEntry> bundles = new ArrayList<>();
         List<SchematicEntry> unbundled = new ArrayList<>();
 
-        JsonArray bundlesArr = root.getAsJsonArray("bundles");
-        if (bundlesArr != null) {
-            for (JsonElement be : bundlesArr) {
-                JsonObject b = be.getAsJsonObject();
-                List<SchematicEntry> schems = new ArrayList<>();
-                JsonArray schemsArr = b.getAsJsonArray("schematics");
-                if (schemsArr != null) {
-                    for (JsonElement se : schemsArr) {
-                        schems.add(parseSchematic(se.getAsJsonObject()));
-                    }
+        for (JsonElement be : requiredArray(root, "bundles")) {
+            JsonObject b = be.getAsJsonObject();
+            List<SchematicEntry> schems = new ArrayList<>();
+            JsonArray schemsArr = b.getAsJsonArray("schematics");
+            if (schemsArr != null) {
+                for (JsonElement se : schemsArr) {
+                    schems.add(parseSchematic(se.getAsJsonObject()));
                 }
-                bundles.add(new BundleEntry(
-                        str(b, "id"), str(b, "name"),
-                        str(b, "description"), schems));
             }
+            bundles.add(new BundleEntry(
+                    str(b, "id"), str(b, "name"),
+                    str(b, "description"), schems));
         }
 
-        JsonArray unbundledArr = root.getAsJsonArray("unbundled");
-        if (unbundledArr != null) {
-            for (JsonElement se : unbundledArr) {
-                unbundled.add(parseSchematic(se.getAsJsonObject()));
-            }
+        for (JsonElement se : requiredArray(root, "unbundled")) {
+            unbundled.add(parseSchematic(se.getAsJsonObject()));
         }
 
         return new LibraryData(bundles, unbundled);
@@ -45,22 +39,19 @@ public class ApiJsonParser {
         JsonObject root = JsonParser.parseString(json).getAsJsonObject();
         List<SchematicEntry> out = new ArrayList<>();
 
-        JsonArray arr = root.getAsJsonArray("results");
-        if (arr != null) {
-            for (JsonElement re : arr) {
-                if (!re.isJsonObject()) continue;
-                JsonObject r = re.getAsJsonObject();
-                out.add(new SchematicEntry(
-                        str(r, "id"),
-                        str(r, "title"),
-                        str(r, "description"),
-                        ownerName(r),
-                        str(r, "thumbnailUrl"),
-                        intVal(r, "downloads"),
-                        true,
-                        intVal(r, "blockCount"),
-                        dim(r, "width"), dim(r, "height"), dim(r, "length")));
-            }
+        for (JsonElement re : requiredArray(root, "results")) {
+            if (!re.isJsonObject()) continue;
+            JsonObject r = re.getAsJsonObject();
+            out.add(new SchematicEntry(
+                    str(r, "id"),
+                    str(r, "title"),
+                    str(r, "description"),
+                    ownerName(r),
+                    str(r, "thumbnailUrl"),
+                    intVal(r, "downloads"),
+                    true,
+                    intVal(r, "blockCount"),
+                    dim(r, "width"), dim(r, "height"), dim(r, "length")));
         }
 
         return new SearchPage(out,
@@ -88,6 +79,14 @@ public class ApiJsonParser {
     public static String parseBundleId(String json) {
         JsonObject root = JsonParser.parseString(json).getAsJsonObject();
         return str(root, "id");
+    }
+
+    private static JsonArray requiredArray(JsonObject root, String key) {
+        JsonElement value = root.get(key);
+        if (value == null || !value.isJsonArray()) {
+            throw new JsonParseException((String) null);
+        }
+        return value.getAsJsonArray();
     }
 
     private static SchematicEntry parseSchematic(JsonObject obj) {
@@ -129,14 +128,9 @@ public class ApiJsonParser {
         List<PaletteEntry> palettes = new ArrayList<>();
         JsonElement root = JsonParser.parseString(json);
 
-        JsonArray arr;
-        if (root.isJsonArray()) {
-            arr = root.getAsJsonArray();
-        } else if (root.isJsonObject() && root.getAsJsonObject().has("palettes")) {
-            arr = root.getAsJsonObject().getAsJsonArray("palettes");
-        } else {
-            arr = root.isJsonArray() ? root.getAsJsonArray() : new JsonArray();
-        }
+        JsonArray arr = root.isJsonArray()
+                ? root.getAsJsonArray()
+                : requiredArray(root.getAsJsonObject(), "palettes");
 
         for (JsonElement pe : arr) {
             palettes.add(parsePalette(pe.getAsJsonObject()));

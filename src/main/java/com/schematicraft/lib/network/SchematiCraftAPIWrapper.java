@@ -1,17 +1,21 @@
 package com.schematicraft.lib.network;
 
 import com.schematicraft.api.SchematiCraftAPI;
+import com.schematicraft.lib.client.ClientAccount;
 import com.schematicraft.lib.config.ModConfig;
+import com.schematicraft.lib.core.ApiFailure;
 import com.schematicraft.lib.core.ApiJsonParser;
 import com.schematicraft.lib.core.IngameDownload;
 import com.schematicraft.lib.core.LibraryState;
 import com.mojang.logging.LogUtils;
+import net.minecraft.client.Minecraft;
 import org.slf4j.Logger;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -43,7 +47,11 @@ public class SchematiCraftAPIWrapper {
     public void setClientIdentifier(String id) { this.clientIdentifier = id; }
 
     public SchematiCraftAPI createClient() {
-        return new SchematiCraftAPI(ModConfig.getApiKey(), ModConfig.getServerUrl(), clientIdentifier);
+        return createClient(ModConfig.getApiKey());
+    }
+
+    private SchematiCraftAPI createClient(String apiKey) {
+        return new SchematiCraftAPI(apiKey, ModConfig.getServerUrl(), clientIdentifier);
     }
 
     public ExecutorService getExecutor() { return executor; }
@@ -51,11 +59,12 @@ public class SchematiCraftAPIWrapper {
     public CompletableFuture<Boolean> uploadFile(
             Path file, String title, String description, String minecraftVersion,
             String loader, String bundleId, List<Path> images) {
+        SchematiCraftAPI client = createClient();
         return runAsync(() -> {
             if (file == null || !Files.isRegularFile(file)) {
                 throw new IllegalStateException("Upload file is no longer available");
             }
-            String response = createClient().upload(
+            String response = client.upload(
                     file, title, description, minecraftVersion, loader, null,
                     false, bundleId, images);
             LibraryState.get().invalidateLibrary();
@@ -63,41 +72,40 @@ public class SchematiCraftAPIWrapper {
         });
     }
 
-    public CompletableFuture<String> getStatus() {
-        return runAsync(() -> createClient().getStatus());
+    public CompletableFuture<String> checkKey(String candidate) {
+        SchematiCraftAPI client = createClient(candidate);
+        return runAsync(() -> ApiJsonParser.parseStatusTier(client.getStatus()));
     }
 
     public CompletableFuture<Void> loadLibrary() {
         LibraryState state = LibraryState.get();
-        state.setLibraryLoading();
+        long ticket = state.beginLoad();
+        long session = ClientAccount.session().generation();
+        SchematiCraftAPI client = createClient();
         long start = System.currentTimeMillis();
 
-        return runAsync(() -> {
-            long t0 = System.currentTimeMillis();
-            String json = createClient().getLibrary();
-            LOGGER.info("[perf] library HTTP: {}ms, response: {} chars", System.currentTimeMillis() - t0, json.length());
-            return json;
-        }).thenAccept(json -> {
-            long t0 = System.currentTimeMillis();
-            var data = ApiJsonParser.parseLibrary(json);
-            LOGGER.info("[perf] library parse: {}ms, bundles: {}, unbundled: {}", System.currentTimeMillis() - t0, data.bundles().size(), data.unbundled().size());
-            state.setLibraryData(data.bundles(), data.unbundled());
-            LOGGER.info("[perf] library total: {}ms", System.currentTimeMillis() - start);
-        }).exceptionally(ex -> {
-            LOGGER.info("[perf] library FAILED after {}ms: {}", System.currentTimeMillis() - start, rootMessage(ex));
+        return runAsync(() -> ApiJsonParser.parseLibrary(client.getLibrary()))
+                .handleAsync((data, ex) -> {
+                    long elapsed = System.currentTimeMillis() - start;
+                    if (ex == null) {
+                        state.completeLoad(ticket, data.bundles(), data.unbundled());
+                        LOGGER.info("[perf] library total: {}ms, bundles: {}, unbundled: {}",
+                                elapsed, data.bundles().size(), data.unbundled().size());
+                        return null;
+                    }
+                    ApiFailure failure = ApiFailure.of(ex);
+                    LOGGER.info("[perf] library FAILED after {}ms: {}", elapsed, failure.message());
+                    if (!state.failLoad(ticket, failure.message())) return null;
+                    rejectInvalidKey(session, failure);
+                    throw new CompletionException(ex);
+                }, Minecraft.getInstance());
+    }
 
-            Throwable cause = ex;
-            while (cause.getCause() != null) cause = cause.getCause();
-            if (cause instanceof SchematiCraftAPI.APIException apiEx
-                    && (apiEx.statusCode == 401 || apiEx.statusCode == 403)) {
-                LOGGER.warn("API key rejected (HTTP {}), clearing key", apiEx.statusCode);
-                ModConfig.setApiKey("");
-                com.schematicraft.lib.client.ThumbnailCache.get().clear();
-            }
-
-            state.setLibraryError(rootMessage(ex));
-            return null;
-        });
+    public void rejectInvalidKey(long session, ApiFailure failure) {
+        if (failure.kind() != ApiFailure.Kind.INVALID_KEY) return;
+        if (ClientAccount.session().reject(session)) {
+            LOGGER.warn("API key rejected, clearing key");
+        }
     }
 
     public CompletableFuture<Void> refreshLibrary() {
@@ -109,6 +117,7 @@ public class SchematiCraftAPIWrapper {
 
     public CompletableFuture<ApiJsonParser.SearchPage> searchPublic(
             String query, int page, String sort) {
+        String apiKey = ModConfig.getApiKey();
         return runAsync(() -> {
             StringBuilder url = new StringBuilder(ModConfig.getServerUrl())
                     .append("/api/ingame/v1/search?page=").append(Math.max(1, page))
@@ -121,7 +130,7 @@ public class SchematiCraftAPIWrapper {
             }
 
             long t0 = System.currentTimeMillis();
-            String json = httpGet(url.toString());
+            String json = httpGet(url.toString(), apiKey);
             var parsed = ApiJsonParser.parseSearchPage(json);
             LOGGER.info("[discover] page {} sort {} query '{}': {} results, hasMore {}, {}ms",
                     page, sort, query, parsed.results().size(), parsed.hasMore(),
@@ -156,6 +165,7 @@ public class SchematiCraftAPIWrapper {
     private CompletableFuture<SchematiCraftAPI.DownloadResult> download(
             String schematicId, String format, String targetEditor,
             @javax.annotation.Nullable String paletteId, boolean confirm) {
+        String apiKey = ModConfig.getApiKey();
         return CompletableFuture.supplyAsync(() -> {
             try {
                 requireDownloadTarget(format, targetEditor);
@@ -168,7 +178,7 @@ public class SchematiCraftAPIWrapper {
                 java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder()
                         .uri(java.net.URI.create(url))
                         .timeout(DOWNLOAD_TIMEOUT)
-                        .header("Authorization", "Bearer " + ModConfig.getApiKey())
+                        .header("Authorization", "Bearer " + apiKey)
                         .header("X-Schematicraft-Client", clientIdentifier)
                         .GET().build();
 
@@ -217,14 +227,16 @@ public class SchematiCraftAPIWrapper {
     }
 
     public CompletableFuture<String> createBundle(String name, String description) {
-        return runAsync(() -> createClient().createBundle(name, description));
+        SchematiCraftAPI client = createClient();
+        return runAsync(() -> client.createBundle(name, description));
     }
 
     public void submitSuccessFeedback(String downloadId) {
         if (downloadId == null) return;
+        SchematiCraftAPI client = createClient();
         executor.submit(() -> {
             try {
-                createClient().submitFeedback(downloadId, "worked", null, null,
+                client.submitFeedback(downloadId, "worked", null, null,
                         null, null, null);
                 LOGGER.info("Feedback submitted: worked for download {}", downloadId);
             } catch (Exception e) {
@@ -235,11 +247,12 @@ public class SchematiCraftAPIWrapper {
 
     public void submitFailureFeedback(String downloadId, String issueCategory, String errorDetails) {
         if (downloadId == null) return;
+        SchematiCraftAPI client = createClient();
         executor.submit(() -> {
             try {
                 String notes = errorDetails;
                 if (notes != null && notes.length() > MAX_FEEDBACK_LENGTH) notes = notes.substring(0, MAX_FEEDBACK_LENGTH);
-                createClient().submitFeedback(downloadId, "didnt_work", issueCategory, notes,
+                client.submitFeedback(downloadId, "didnt_work", issueCategory, notes,
                         null, null, null);
                 LOGGER.info("Feedback submitted: didnt_work ({}) for download {}", issueCategory, downloadId);
             } catch (Exception e) {
@@ -259,12 +272,13 @@ public class SchematiCraftAPIWrapper {
     }
 
     public CompletableFuture<java.util.List<com.schematicraft.lib.core.PaletteEntry>> loadPalettes(String schematicId) {
+        String apiKey = ModConfig.getApiKey();
         return runAsync(() -> {
             String url = ModConfig.getServerUrl() + "/api/ingame/v1/palettes"
                     + (schematicId != null ? "?schematicId=" + schematicId : "");
             LOGGER.info("[palette] GET {}", url);
             try {
-                String json = httpGet(url);
+                String json = httpGet(url, apiKey);
                 LOGGER.info("[palette] response: {} chars", json.length());
                 var result = ApiJsonParser.parsePalettes(json);
                 LOGGER.info("[palette] parsed {} palettes", result.size());
@@ -281,17 +295,17 @@ public class SchematiCraftAPIWrapper {
         return download(schematicId, format, targetEditor, paletteId, false);
     }
 
-    private String httpGet(String url) throws Exception {
+    private String httpGet(String url, String apiKey) throws Exception {
         var request = java.net.http.HttpRequest.newBuilder()
                 .uri(java.net.URI.create(url))
                 .timeout(REQUEST_TIMEOUT)
-                .header("Authorization", "Bearer " + ModConfig.getApiKey())
+                .header("Authorization", "Bearer " + apiKey)
                 .header("X-Schematicraft-Client", clientIdentifier)
                 .GET().build();
         var response = HTTP_CLIENT.send(
                 request, java.net.http.HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() >= 400) {
-            throw new RuntimeException("HTTP " + response.statusCode() + ": " + truncate(response.body()));
+            throw new ApiFailure.HttpStatus(response.statusCode(), truncate(response.body()));
         }
         return response.body();
     }
@@ -331,9 +345,7 @@ public class SchematiCraftAPIWrapper {
     }
 
     public static String rootMessage(Throwable ex) {
-        Throwable c = ex;
-        while (c.getCause() != null) c = c.getCause();
-        return c.getMessage() != null ? c.getMessage() : c.getClass().getSimpleName();
+        return ApiFailure.rootMessage(ex);
     }
 
     @FunctionalInterface

@@ -39,6 +39,11 @@ public class GridState {
     private int statusColor = GuiColors.SUCCESS;
     private long statusClearAt = 0;
 
+    static void forgetAccount() {
+        lastScope = Scope.DISCOVER;
+        lastActiveBundleIndex = -1;
+    }
+
     public GridState() {
         rebuildPinnedBundles();
     }
