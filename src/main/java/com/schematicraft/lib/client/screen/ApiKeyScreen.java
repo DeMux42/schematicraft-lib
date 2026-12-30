@@ -65,7 +65,7 @@ public class ApiKeyScreen extends Screen implements SchematicraftScreen {
         this.setInitialFocus(apiKeyField);
 
         validateButton = Button.builder(
-                Component.literal("Validate"),
+                Component.literal("Connect"),
                 btn -> validateAndSave()
         ).bounds(centerX - 120, centerY + 10, 115, 20).build();
         validateButton.active = !validating;
@@ -89,7 +89,7 @@ public class ApiKeyScreen extends Screen implements SchematicraftScreen {
         }
 
         validating = true;
-        statusMessage = "\u00a7eValidating...";
+        statusMessage = "\u00a7eConnecting...";
         validateButton.active = false;
 
         long attempt = ClientAccount.session().beginAttempt();
@@ -105,8 +105,7 @@ public class ApiKeyScreen extends Screen implements SchematicraftScreen {
             if (!ClientAccount.session().commit(attempt, key)) return;
             validating = false;
             typedKey = "";
-            statusMessage = "\u00a7aConnected as " + tier + " user";
-            LOGGER.info("API key validated for user tier: {}", tier);
+            statusMessage = "";
             continueLaunch();
         }, Minecraft.getInstance());
     }
