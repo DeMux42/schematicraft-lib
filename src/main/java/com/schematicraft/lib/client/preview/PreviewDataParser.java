@@ -20,21 +20,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Parses BG2 JSON schematic data into PreviewBlockData using only vanilla MC classes.
- * No BG2 dependency. Reads the SNBT structure: {blockstatemap:[...], statelist:[...]}
- *
- * Also supports applying palette mappings (block name swaps) to produce
- * modified PreviewBlockData for palette preview rendering.
- */
 public class PreviewDataParser {
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /**
-     * Parse BG2 JSON bytes into PreviewBlockData.
-     * Format: {"statePosArrayList": "<SNBT>"}
-     * SNBT: {blockstatemap:[{Name:"...",Properties:{...}},...], statelist:[{pos:[x,y,z],state:N},...]}
-     */
     @Nullable
     public static PreviewBlockData parse(byte[] bg2JsonData) {
         try {
@@ -49,7 +37,6 @@ public class PreviewDataParser {
             String snbt = root.get("statePosArrayList").getAsString();
             CompoundTag nbt = TagParser.parseTag(snbt);
 
-            // Parse blockstatemap (palette)
             ListTag paletteList = nbt.getList("blockstatemap", Tag.TAG_COMPOUND);
             List<BlockState> palette = new ArrayList<>();
             for (int i = 0; i < paletteList.size(); i++) {
@@ -58,7 +45,6 @@ public class PreviewDataParser {
                 palette.add(state);
             }
 
-            // Parse statelist (positions + palette indices)
             ListTag stateList = nbt.getList("statelist", Tag.TAG_COMPOUND);
             List<PreviewBlockData.BlockEntry> blocks = new ArrayList<>();
 
@@ -68,7 +54,6 @@ public class PreviewDataParser {
             for (int i = 0; i < stateList.size(); i++) {
                 CompoundTag entry = stateList.getCompound(i);
 
-                // Position
                 int[] pos;
                 if (entry.contains("pos")) {
                     var posTag = entry.get("pos");
@@ -81,7 +66,6 @@ public class PreviewDataParser {
                     continue;
                 }
 
-                // State index
                 int stateIdx = entry.getInt("state");
                 if (stateIdx < 0 || stateIdx >= palette.size()) continue;
 
@@ -91,7 +75,6 @@ public class PreviewDataParser {
                 BlockPos blockPos = new BlockPos(pos[0], pos[1], pos[2]);
                 blocks.add(new PreviewBlockData.BlockEntry(blockPos, state));
 
-                // Track bounds
                 if (pos[0] < minX) minX = pos[0];
                 if (pos[1] < minY) minY = pos[1];
                 if (pos[2] < minZ) minZ = pos[2];
@@ -116,10 +99,6 @@ public class PreviewDataParser {
         }
     }
 
-    /**
-     * Apply palette mappings to PreviewBlockData, producing a new instance
-     * with block states swapped according to the mappings.
-     */
     public static PreviewBlockData applyPalette(PreviewBlockData original,
                                                  Map<String, String> mappings) {
         if (original == null || original.isEmpty() || mappings.isEmpty()) return original;
@@ -142,10 +121,6 @@ public class PreviewDataParser {
                 original.midZ(), original.maxExtent());
     }
 
-    /**
-     * Parse a BlockState from a BG2 blockstatemap NBT entry.
-     * Format: {Name:"minecraft:stone", Properties:{variant:"smooth"}}
-     */
     private static BlockState parseBlockState(CompoundTag entry) {
         String name = entry.getString("Name");
         if (name.isEmpty()) return Blocks.AIR.defaultBlockState();
@@ -153,7 +128,6 @@ public class PreviewDataParser {
         Block block = BuiltInRegistries.BLOCK.get(
                 net.minecraft.resources.ResourceLocation.tryParse(name));
         if (block == null || block == Blocks.AIR) {
-            // Try without namespace
             if (!name.contains(":")) {
                 block = BuiltInRegistries.BLOCK.get(
                         net.minecraft.resources.ResourceLocation.tryParse("minecraft:" + name));
@@ -163,7 +137,6 @@ public class PreviewDataParser {
 
         BlockState state = block.defaultBlockState();
 
-        // Apply properties if present
         if (entry.contains("Properties", Tag.TAG_COMPOUND)) {
             CompoundTag props = entry.getCompound("Properties");
             for (String key : props.getAllKeys()) {
@@ -178,10 +151,6 @@ public class PreviewDataParser {
         return state;
     }
 
-    /**
-     * Resolve a block name to a BlockState, carrying over properties from the original
-     * where applicable.
-     */
     private static BlockState resolveBlockState(String blockName, BlockState original) {
         Block block = BuiltInRegistries.BLOCK.get(
                 net.minecraft.resources.ResourceLocation.tryParse(blockName));
@@ -189,7 +158,6 @@ public class PreviewDataParser {
 
         BlockState state = block.defaultBlockState();
 
-        // Try to carry over compatible properties from the original
         for (var prop : original.getProperties()) {
             var targetProp = block.getStateDefinition().getProperty(prop.getName());
             if (targetProp != null) {

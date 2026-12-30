@@ -22,30 +22,16 @@ import javax.annotation.Nullable;
 import java.util.HashMap;
 import java.util.Map;
 
-/**
- * Universal 3D schematic preview renderer. No editor mod dependencies.
- * Uses vanilla Minecraft's BlockRenderDispatcher to bake block models into VBOs.
- *
- * Supports:
- * - Auto-rotation (small preview in LibraryScreen)
- * - Interactive rotation/zoom (expanded overlay)
- * - Palette-applied previews (swap block data, rebuild VBOs)
- *
- * VBO lifecycle: build once per PreviewBlockData instance, reuse across frames.
- * Rebuild when data changes (new schematic selected, palette applied).
- */
 public class SchematicPreviewRenderer {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final SchematicPreviewRenderer INSTANCE = new SchematicPreviewRenderer();
 
     public static SchematicPreviewRenderer get() { return INSTANCE; }
 
-    // Current prepared data
     @Nullable private PreviewBlockData currentData = null;
-    private String currentDataKey = null; // schematicId + paletteHash for cache invalidation
+    private String currentDataKey = null;
     private Map<RenderType, VertexBuffer> vertexBuffers = null;
 
-    // Rotation state
     private float autoRotationAngle = 0f;
     private float interactiveRotX = 20f;
     private float interactiveRotY = 0f;
@@ -53,10 +39,6 @@ public class SchematicPreviewRenderer {
 
     private SchematicPreviewRenderer() {}
 
-    /**
-     * Prepare VBOs for rendering. Call when the data changes.
-     * Safe to call every frame (no-ops if data hasn't changed).
-     */
     public void prepare(PreviewBlockData data, String cacheKey) {
         if (data == null || data.isEmpty()) {
             currentData = null;
@@ -64,9 +46,8 @@ public class SchematicPreviewRenderer {
             return;
         }
 
-        if (cacheKey.equals(currentDataKey)) return; // Already prepared
+        if (cacheKey.equals(currentDataKey)) return;
 
-        // Build VBOs from block data
         try {
             releaseBuffers();
 
@@ -76,7 +57,6 @@ public class SchematicPreviewRenderer {
             BlockRenderDispatcher dispatcher = mc.getBlockRenderer();
             RandomSource random = RandomSource.create();
 
-            // Create byte buffer builders and buffer builders per render type
             Map<RenderType, com.mojang.blaze3d.vertex.ByteBufferBuilder> byteBuilders = new HashMap<>();
             Map<RenderType, BufferBuilder> builders = new HashMap<>();
 
@@ -104,11 +84,9 @@ public class SchematicPreviewRenderer {
                             net.neoforged.neoforge.client.model.data.ModelData.EMPTY),
                             renderType);
                 } catch (Exception ignored) {
-                    // Some blocks may fail to render (missing models, etc.)
                 }
             }
 
-            // Upload to VBOs
             Map<RenderType, VertexBuffer> newBuffers = new HashMap<>();
             for (var mapEntry : builders.entrySet()) {
                 var meshData = mapEntry.getValue().build();
@@ -121,7 +99,6 @@ public class SchematicPreviewRenderer {
                 }
             }
 
-            // Close byte buffer builders
             for (var bb : byteBuilders.values()) {
                 bb.close();
             }
@@ -140,14 +117,10 @@ public class SchematicPreviewRenderer {
         }
     }
 
-    /** Check if a preview is ready to render. */
     public boolean isReady() {
         return currentData != null && vertexBuffers != null && !vertexBuffers.isEmpty();
     }
 
-    /**
-     * Render the preview in auto-rotation mode (small, non-interactive).
-     */
     public void renderAutoRotate(GuiGraphics graphics, int x, int y, int w, int h) {
         if (!isReady()) return;
 
@@ -157,36 +130,29 @@ public class SchematicPreviewRenderer {
         renderInternal(graphics, x, y, w, h, 20f, autoRotationAngle, currentData.maxExtent() * 2.0f);
     }
 
-    /**
-     * Render the preview in interactive mode (user-controlled rotation/zoom).
-     */
     public void renderInteractive(GuiGraphics graphics, int x, int y, int w, int h) {
         if (!isReady()) return;
         renderInternal(graphics, x, y, w, h, interactiveRotX, interactiveRotY,
                 currentData.maxExtent() * 2.0f / interactiveZoom);
     }
 
-    /** Apply mouse drag to interactive rotation. */
     public void drag(float dx, float dy) {
         interactiveRotY += dx * 0.5f;
         interactiveRotX += dy * 0.5f;
         interactiveRotX = Math.max(-90f, Math.min(90f, interactiveRotX));
     }
 
-    /** Apply scroll to interactive zoom. */
     public void zoom(float delta) {
         interactiveZoom *= (1f + delta * 0.1f);
         interactiveZoom = Math.max(0.2f, Math.min(5f, interactiveZoom));
     }
 
-    /** Reset interactive view to defaults. */
     public void resetView() {
         interactiveRotX = 20f;
         interactiveRotY = 0f;
         interactiveZoom = 1f;
     }
 
-    /** Release VBO resources. */
     public void releaseBuffers() {
         if (vertexBuffers != null) {
             for (VertexBuffer vb : vertexBuffers.values()) {
@@ -196,14 +162,11 @@ public class SchematicPreviewRenderer {
         }
     }
 
-    /** Clear all state (call on screen close). */
     public void clear() {
         releaseBuffers();
         currentData = null;
         currentDataKey = null;
     }
-
-    // --- Internal rendering ---
 
     private void renderInternal(GuiGraphics graphics, int x, int y, int w, int h,
                                  float rotX, float rotY, float distance) {
@@ -236,7 +199,6 @@ public class SchematicPreviewRenderer {
             RenderSystem.applyModelViewMatrix();
             org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT);
 
-            // Draw each render type
             for (var entry : vertexBuffers.entrySet()) {
                 RenderType rt = entry.getKey();
                 VertexBuffer vb = entry.getValue();
@@ -256,7 +218,6 @@ public class SchematicPreviewRenderer {
             RenderSystem.restoreProjectionMatrix();
 
         } catch (Exception e) {
-            // Restore viewport on any error
             RenderSystem.viewport(0, 0, mc.getWindow().getWidth(), mc.getWindow().getHeight());
             RenderSystem.restoreProjectionMatrix();
         }

@@ -13,12 +13,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
 
-/**
- * Editor-registered metadata for download destinations.
- *
- * The shared screen renders and dispatches by opaque target id. Adding an editor
- * only requires a catalog entry, load handler, limits, and optional resolver.
- */
 public final class TargetCatalog {
     public record Receiver(Supplier<ItemStack> stack, String label,
                            String emptyHint) {}

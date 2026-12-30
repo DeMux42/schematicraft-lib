@@ -5,11 +5,6 @@ import net.minecraft.world.level.block.state.BlockState;
 
 import java.util.List;
 
-/**
- * Universal block data for 3D preview rendering.
- * Format-agnostic: just positions and block states.
- * Parsed from BG2 JSON (the universal preview format from the server).
- */
 public record PreviewBlockData(
         List<BlockEntry> blocks,
         float midX, float midY, float midZ,
