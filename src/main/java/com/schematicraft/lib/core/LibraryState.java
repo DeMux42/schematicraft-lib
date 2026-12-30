@@ -4,11 +4,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/**
- * Shared library state for Schematicraft. No MC dependencies.
- * Manages library cache (bundles + unbundled schematics).
- * Editor-specific state (clipboard, etc.) lives in the editor mod.
- */
 public class LibraryState {
     private static final LibraryState INSTANCE = new LibraryState();
 

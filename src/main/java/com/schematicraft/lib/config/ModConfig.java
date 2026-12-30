@@ -14,22 +14,6 @@ import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
 
-/**
- * File-based config for the API key and server endpoint.
- * Stored in .minecraft/config/schematicraft.properties
- *
- * <p>The endpoint is a trust boundary: the stored API key is sent to whatever
- * host it names. A config file can be edited by any local process or shipped
- * inside a modpack, so the loaded value is validated rather than trusted.
- *
- * <p>Rules:
- * <ul>
- *   <li>HTTPS endpoints are accepted.</li>
- *   <li>Plain HTTP is accepted only for a loopback host and only when
- *       {@code allow_insecure_localhost=true} is set explicitly.</li>
- *   <li>Anything else falls back to the default endpoint.</li>
- * </ul>
- */
 public class ModConfig {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String CONFIG_FILE = "config/schematicraft.properties";
@@ -42,11 +26,6 @@ public class ModConfig {
     private static String serverUrl = DEFAULT_SERVER_URL;
     private static boolean allowInsecureLocalhost = false;
 
-    /**
-     * Optional extra hosts permitted to serve thumbnail images. Empty by
-     * default, which permits any public HTTPS host. Set
-     * {@code media_hosts=cdn.example.com,images.example.com} to restrict it.
-     */
     private static Set<String> mediaHosts = Collections.emptySet();
 
     public static void init() {
@@ -70,10 +49,6 @@ public class ModConfig {
         return !apiKey.isEmpty() && apiKey.startsWith("sk_");
     }
 
-    /**
-     * Short, non-reversible label for a stored key, for display only.
-     * Returns the environment prefix and nothing that could be replayed.
-     */
     public static String getApiKeyDisplayLabel() {
         if (!hasApiKey()) {
             return "";
@@ -82,12 +57,10 @@ public class ModConfig {
         return apiKey.substring(0, cut) + "\u2026";
     }
 
-    /** Whether plain HTTP to a loopback host is explicitly permitted. */
     public static boolean isInsecureLocalhostAllowed() {
         return allowInsecureLocalhost;
     }
 
-    /** Host of the configured endpoint, or an empty string if unavailable. */
     public static String getServerHost() {
         try {
             String host = new URI(serverUrl).getHost();
@@ -97,14 +70,6 @@ public class ModConfig {
         }
     }
 
-    /**
-     * Whether a media URL supplied by the API may be fetched.
-     *
-     * <p>Requires HTTPS, unless insecure loopback is explicitly enabled. When
-     * {@code media_hosts} is configured, the host must also be the endpoint host
-     * or one of the listed hosts. This is a scheme and host check only. Callers
-     * must still reject private resolved addresses and bound the response.
-     */
     public static boolean isMediaUrlAllowed(String url) {
         if (url == null || url.isEmpty()) {
             return false;
@@ -156,11 +121,6 @@ public class ModConfig {
         }
     }
 
-    /**
-     * Accept only endpoints safe to send a bearer credential to.
-     * Falls back to the default endpoint instead of failing closed to an
-     * unusable state, and logs the host so the user can see the rejection.
-     */
     private static String sanitizeServerUrl(String candidate) {
         if (candidate == null || candidate.isBlank()) {
             return DEFAULT_SERVER_URL;

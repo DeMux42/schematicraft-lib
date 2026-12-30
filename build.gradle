@@ -33,9 +33,6 @@ neoForge {
     }
 }
 
-// Include the official API client source directly in compilation.
-// The API client has zero MC dependencies and is bundled into the lib jar.
-// Source of truth: api-clients/java/ (separate public repo)
 sourceSets.main.java.srcDir '../../api-clients/java/src'
 
 dependencies {
@@ -43,8 +40,6 @@ dependencies {
     testImplementation 'com.google.code.gson:gson:2.10.1'
 }
 
-// The checks of the code with no Minecraft class in it, as plain programs
-// that throw on a failure, so the library takes no test framework.
 tasks.register('selfCheck', JavaExec) {
     description = 'Runs the library checks that need no game.'
     group = 'verification'

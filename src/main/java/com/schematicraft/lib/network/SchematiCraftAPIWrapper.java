@@ -15,12 +15,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/**
- * Async wrapper around the official SchematiCraftAPI client.
- * All calls run off the render thread via a dedicated executor.
- * Shared across all editor mods. Editor-specific operations (upload with
- * format conversion) should be implemented in the editor mod.
- */
 public class SchematiCraftAPIWrapper {
     private static final SchematiCraftAPIWrapper INSTANCE = new SchematiCraftAPIWrapper();
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -30,13 +24,6 @@ public class SchematiCraftAPIWrapper {
     private static final java.time.Duration REQUEST_TIMEOUT = java.time.Duration.ofSeconds(30);
     private static final java.time.Duration DOWNLOAD_TIMEOUT = java.time.Duration.ofMinutes(2);
 
-    /**
-     * Single client for the hand-written calls in this class.
-     *
-     * <p>Without a connect timeout, a server that accepts a connection and then
-     * stalls holds an API worker thread indefinitely and the UI waits forever.
-     * Per-request deadlines are set at each call site.
-     */
     private static final java.net.http.HttpClient HTTP_CLIENT = java.net.http.HttpClient.newBuilder()
             .version(java.net.http.HttpClient.Version.HTTP_1_1)
             .connectTimeout(CONNECT_TIMEOUT)
@@ -48,21 +35,11 @@ public class SchematiCraftAPIWrapper {
         return t;
     });
 
-    /**
-     * Sent as the X-Schematicraft-Client header.
-     *
-     * This library is editor agnostic and has no version of its own to report, so
-     * the consuming mod must call {@link #setClientIdentifier(String)} during setup.
-     * The default deliberately says "unknown" rather than naming a version: a stale
-     * hardcoded number here would silently misreport which build made the request.
-     * The header must stay non-null, so this is not left empty.
-     */
     private String clientIdentifier = "schematicraft/unknown";
 
     private SchematiCraftAPIWrapper() {}
     public static SchematiCraftAPIWrapper get() { return INSTANCE; }
 
-    /** Called by the consuming mod. Expected format: name/version (platform). */
     public void setClientIdentifier(String id) { this.clientIdentifier = id; }
 
     public SchematiCraftAPI createClient() {
@@ -71,7 +48,6 @@ public class SchematiCraftAPIWrapper {
 
     public ExecutorService getExecutor() { return executor; }
 
-    /** Upload an editor-native file without teaching the shared UI its format. */
     public CompletableFuture<Boolean> uploadFile(
             Path file, String title, String description, String minecraftVersion,
             String loader, String bundleId, List<Path> images) {
@@ -110,14 +86,12 @@ public class SchematiCraftAPIWrapper {
         }).exceptionally(ex -> {
             LOGGER.info("[perf] library FAILED after {}ms: {}", System.currentTimeMillis() - start, rootMessage(ex));
 
-            // If the key is rejected (401/403), clear it so the UI shows the setup state
             Throwable cause = ex;
             while (cause.getCause() != null) cause = cause.getCause();
             if (cause instanceof SchematiCraftAPI.APIException apiEx
                     && (apiEx.statusCode == 401 || apiEx.statusCode == 403)) {
                 LOGGER.warn("API key rejected (HTTP {}), clearing key", apiEx.statusCode);
                 ModConfig.setApiKey("");
-                // Drop user-derived thumbnails so they do not outlive the credential.
                 com.schematicraft.lib.client.ThumbnailCache.get().clear();
             }
 
@@ -131,16 +105,8 @@ public class SchematiCraftAPIWrapper {
         return loadLibrary();
     }
 
-    /** Page size for the discover feed. The server caps limit at 50. */
     public static final int DISCOVER_PAGE_SIZE = 24;
 
-    /**
-     * Search public schematics, paged and sorted.
-     *
-     * Used for the discover feed, where an empty query means "browse" and the
-     * sort decides what a first-time user sees. Hand-rolled rather than routed
-     * through the API client because the client does not expose sort.
-     */
     public CompletableFuture<ApiJsonParser.SearchPage> searchPublic(
             String query, int page, String sort) {
         return runAsync(() -> {
@@ -176,29 +142,17 @@ public class SchematiCraftAPIWrapper {
         }
     }
 
-    /**
-     * Download for the target device, converted for the game this client runs.
-     *
-     * <p>With {@code confirm}, a conversion that would lose content a player
-     * cares about fails with {@link IngameDownload.ConfirmLoss}, saying what;
-     * call again without it once the player agrees.
-     */
     public CompletableFuture<SchematiCraftAPI.DownloadResult> downloadSchematic(
             String schematicId, String format, String targetEditor, boolean confirm) {
         return download(schematicId, format, targetEditor, null, confirm);
     }
 
-    /** The game's own release, or null for a snapshot or a renamed build. */
     @javax.annotation.Nullable
     private static String gameRelease() {
         return IngameDownload.release(
                 net.minecraft.SharedConstants.getCurrentVersion().getName());
     }
 
-    /**
-     * One hand-written request for both downloads, so an error answer's body
-     * can be read: the API client turns every 409 into "analysis pending".
-     */
     private CompletableFuture<SchematiCraftAPI.DownloadResult> download(
             String schematicId, String format, String targetEditor,
             @javax.annotation.Nullable String paletteId, boolean confirm) {
@@ -226,7 +180,6 @@ public class SchematiCraftAPIWrapper {
                     response = HTTP_CLIENT.send(
                             request, java.net.http.HttpResponse.BodyHandlers.ofFile(tempFile));
                 } catch (Exception sendFailure) {
-                    // Do not leave a partial download behind on timeout or error.
                     java.nio.file.Files.deleteIfExists(tempFile);
                     throw sendFailure;
                 }
@@ -254,7 +207,6 @@ public class SchematiCraftAPIWrapper {
         }, executor);
     }
 
-    /** An error answer streamed to a file, read whole up to a bound. */
     private static String readError(java.nio.file.Path file) {
         try (var in = java.nio.file.Files.newInputStream(file)) {
             return new String(in.readNBytes(IngameDownload.MAX_ERROR_BYTES),
@@ -306,8 +258,6 @@ public class SchematiCraftAPIWrapper {
         }, executor);
     }
 
-    // --- Palette API methods ---
-
     public CompletableFuture<java.util.List<com.schematicraft.lib.core.PaletteEntry>> loadPalettes(String schematicId) {
         return runAsync(() -> {
             String url = ModConfig.getServerUrl() + "/api/ingame/v1/palettes"
@@ -326,18 +276,8 @@ public class SchematiCraftAPIWrapper {
         });
     }
 
-    // Palette creation, update, and delete are website concerns and are
-    // intentionally not exposed here. The mod only lists and applies palettes.
-
-    /**
-     * Download a schematic with a palette applied by the cloud.
-     * Format and target editor come from the resolved target device so palette
-     * apply works for every editor, not just Building Gadgets.
-     */
     public CompletableFuture<SchematiCraftAPI.DownloadResult> downloadSchematicWithPalette(
             String schematicId, String paletteId, String format, String targetEditor) {
-        // The server converts a palette download itself, without the engine's
-        // report, so there is nothing to confirm.
         return download(schematicId, format, targetEditor, paletteId, false);
     }
 
@@ -372,10 +312,8 @@ public class SchematiCraftAPIWrapper {
         return response.body();
     }
 
-    /** Maximum remote error text carried into an exception message. */
     private static final int MAX_ERROR_CHARS = 500;
 
-    /** Keep a remote error body from flooding logs or exception messages. */
     private static String truncate(String body) {
         if (body == null) {
             return "";

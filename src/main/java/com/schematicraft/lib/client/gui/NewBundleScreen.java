@@ -14,13 +14,6 @@ import org.slf4j.Logger;
 import javax.annotation.Nullable;
 import java.util.function.Consumer;
 
-/**
- * Creates a bundle. One field, two buttons.
- *
- * On success the library is refreshed so the new bundle appears immediately, and
- * an optional callback receives the new bundle id so a caller mid-upload can
- * select it without losing their place.
- */
 public class NewBundleScreen extends Screen implements SchematicraftScreen {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final int FIELD_W = 220;
@@ -83,7 +76,6 @@ public class NewBundleScreen extends Screen implements SchematicraftScreen {
                 .thenAccept(json -> Minecraft.getInstance().execute(() -> {
                     String id = com.schematicraft.lib.core.ApiJsonParser.parseBundleId(json);
                     LOGGER.info("Created bundle {} ({})", name, id);
-                    // Refresh so the new bundle is present before we go back.
                     SchematiCraftAPIWrapper.get().refreshLibrary()
                             .thenRun(() -> Minecraft.getInstance().execute(() -> {
                                 if (onCreated != null && id != null) onCreated.accept(id);
@@ -124,7 +116,6 @@ public class NewBundleScreen extends Screen implements SchematicraftScreen {
 
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        // Skip default
     }
 
     @Override
@@ -137,7 +128,6 @@ public class NewBundleScreen extends Screen implements SchematicraftScreen {
             submit();
             return true;
         }
-        // Everything else goes to the field, which also stops game keybinds firing.
         if (nameField != null) {
             return nameField.keyPressed(keyCode, scanCode, modifiers);
         }
