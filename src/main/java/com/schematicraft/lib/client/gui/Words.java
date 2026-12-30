@@ -45,6 +45,10 @@ public final class Words {
         return count == 1 ? "Added 1 screenshot." : "Added " + count + " screenshots.";
     }
 
+    public static String mappings(int count) {
+        return count + (count == 1 ? " mapping" : " mappings");
+    }
+
     public static String selectedBuild(String title, int position, int total) {
         return title + ", " + position + " of " + total;
     }

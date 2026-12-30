@@ -221,7 +221,7 @@ public class PaletteScreen extends DialogScreen implements SchematicLoader.Displ
         graphics.drawString(this.font, truncate(name, cardW - 8),
                 x + 4, y + 4, selected ? GuiColors.SELECTED : GuiColors.TEXT_PRIMARY, false);
 
-        graphics.drawString(this.font, palette.mappingCount() + " mappings",
+        graphics.drawString(this.font, Words.mappings(palette.mappingCount()),
                 x + 4, y + 16, GuiColors.TEXT_DIM, false);
 
         String vis = palette.visibility();

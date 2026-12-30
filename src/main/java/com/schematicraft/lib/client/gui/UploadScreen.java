@@ -214,9 +214,8 @@ public class UploadScreen extends DialogScreen {
     }
 
     private EditBox textField(int x, int y, int maxLength, String hint, String value) {
-        EditBox field = new EditBox(this.font, x, y, FIELD_W, 18, Component.literal(hint));
+        EditBox field = new HintField(this.font, x, y, FIELD_W, 18, Component.literal(hint));
         field.setMaxLength(maxLength);
-        field.setHint(Component.literal(hint));
         field.setValue(value);
         return this.addRenderableWidget(field);
     }

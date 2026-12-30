@@ -127,6 +127,7 @@ public final class GuardedLoadCheck {
         bytesAreMeasuredBeforeReading();
         temporaryFilesAreAlwaysDeleted();
         offlinePalettesAreNotAnEmptyList();
+        oneMappingIsSingular();
         longLossNotesStayAboveTheButtons();
         CHECKS.finish();
     }
@@ -365,6 +366,12 @@ public final class GuardedLoadCheck {
         CHECKS.eq("retry finds none", true, fetch.complete(retry, List.<PaletteEntry>of()));
         CHECKS.eq("a real empty list is no failure", null, fetch.failure());
         CHECKS.eq("a real empty list is final", false, fetch.needsLoad());
+    }
+
+    private static void oneMappingIsSingular() {
+        CHECKS.eq("no mappings", "0 mappings", Words.mappings(0));
+        CHECKS.eq("one mapping", "1 mapping", Words.mappings(1));
+        CHECKS.eq("two mappings", "2 mappings", Words.mappings(2));
     }
 
     private static void longLossNotesStayAboveTheButtons() {
