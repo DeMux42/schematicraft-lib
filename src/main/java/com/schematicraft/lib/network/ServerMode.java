@@ -7,14 +7,6 @@ import org.slf4j.Logger;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 
-/**
- * Caches whether the connected server supports an integration's optional
- * server-side capability.
- *
- * The shared layer owns the lifecycle only. A loader and editor integration
- * registers the actual capability probe, so this class carries no packet id,
- * editor name, or loader-specific channel API.
- */
 public final class ServerMode {
     private static final Logger LOGGER = LogUtils.getLogger();
 
@@ -24,13 +16,11 @@ public final class ServerMode {
 
     private ServerMode() {}
 
-    /** Register the loader-specific server capability check. */
     public static void registerCapabilityProbe(BooleanSupplier probe) {
         capabilityProbe = Objects.requireNonNull(probe);
         reset();
     }
 
-    /** True in singleplayer or when the registered server capability is present. */
     public static boolean isDirectModeAvailable() {
         if (!checked) {
             detect();
@@ -38,7 +28,6 @@ public final class ServerMode {
         return serverHasCapability;
     }
 
-    /** Clear cached detection. Called on logout so the next world re-detects. */
     public static void reset() {
         checked = false;
         serverHasCapability = false;
@@ -55,7 +44,6 @@ public final class ServerMode {
         }
 
         if (mc.getConnection() == null) {
-            // Not connected yet. Do not cache so a later call can detect again.
             serverHasCapability = false;
             return;
         }
