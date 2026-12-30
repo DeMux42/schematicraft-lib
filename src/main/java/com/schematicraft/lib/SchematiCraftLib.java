@@ -2,6 +2,7 @@ package com.schematicraft.lib;
 
 import com.schematicraft.lib.config.ModConfig;
 import com.mojang.logging.LogUtils;
+import net.neoforged.fml.loading.FMLEnvironment;
 import org.slf4j.Logger;
 
 public class SchematiCraftLib {
@@ -14,6 +15,8 @@ public class SchematiCraftLib {
         initialized = true;
         LOGGER.info("Schematicraft Lib initializing");
         ModConfig.init();
-        com.schematicraft.lib.client.CameraMode.registerEvents();
+        if (FMLEnvironment.dist.isClient()) {
+            com.schematicraft.lib.client.CameraMode.registerEvents();
+        }
     }
 }
