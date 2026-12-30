@@ -181,7 +181,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     }
 
     private String searchHint() {
-        return gridState.isDiscover() ? Words.SEARCH_HINT : "Type to filter...";
+        return gridState.isDiscover() ? Words.SEARCH_HINT : Words.LIBRARY_SEARCH_HINT;
     }
 
     private static String titleOf(SchematicEntry schematic) {

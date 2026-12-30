@@ -32,6 +32,7 @@ public final class Words {
             "Remove the unreadable screenshot and try again.";
 
     public static final String SEARCH_HINT = "Search public schematics";
+    public static final String LIBRARY_SEARCH_HINT = "Search your library";
     public static final String SEARCH_FAILED = "Search failed.";
     public static final String LIBRARY_FAILED = "Could not load your library.";
     public static final String ADD_SCREENSHOTS = "Add screenshots";
