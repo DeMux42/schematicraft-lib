@@ -1,7 +1,8 @@
 package com.schematicraft.lib.client.gui;
 
-public record LoadLimits(int soft, int hard, int maxBytes, String reason) {
+import javax.annotation.Nullable;
 
+public record LoadLimits(int soft, int hard, int maxBytes, String reason) {
     public static final LoadLimits UNLIMITED =
             new LoadLimits(0, 0, 64 * 1024 * 1024, "");
 
@@ -13,7 +14,9 @@ public record LoadLimits(int soft, int hard, int maxBytes, String reason) {
         return hard > 0 && blockCount > hard;
     }
 
-    public boolean exceedsBytes(int byteLength) {
-        return maxBytes > 0 && byteLength > maxBytes;
+    @Nullable
+    public String refusal(int blockCount, String targetName) {
+        if (!exceedsHard(blockCount)) return null;
+        return String.format("Too big for %s: %,d blocks, limit %,d", targetName, blockCount, hard);
     }
 }

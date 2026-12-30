@@ -55,7 +55,7 @@ public class NewBundleScreen extends Screen implements SchematicraftScreen {
         this.setInitialFocus(nameField);
 
         createButton = Button.builder(
-                Component.literal(created ? LibraryScreen.RETRY_LABEL : "Create"), b -> submit())
+                Component.literal(created ? Words.RETRY : "Create"), b -> submit())
                 .bounds(centerX - FIELD_W / 2, y + 26, FIELD_W / 2 - 2, 20).build();
         createButton.active = !submitting;
         this.addRenderableWidget(createButton);
@@ -118,7 +118,7 @@ public class NewBundleScreen extends Screen implements SchematicraftScreen {
                 Minecraft.getInstance().execute(() -> {
                     submitting = false;
                     if (ex != null) {
-                        createButton.setMessage(Component.literal(LibraryScreen.RETRY_LABEL));
+                        createButton.setMessage(Component.literal(Words.RETRY));
                         createButton.active = true;
                         statusText = "Load failed: " + SchematiCraftAPIWrapper.rootMessage(ex);
                         statusColor = GuiColors.ERROR;

@@ -1,5 +1,6 @@
 package com.schematicraft.lib.core;
 
+import java.net.ConnectException;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletionException;
@@ -44,9 +45,15 @@ public final class IngameDownloadCheck {
         eq(null, IngameDownload.parseConfirmLoss(409, "<html>Bad gateway</html>"));
         eq(null, IngameDownload.parseConfirmLoss(409, "{\"error\":"));
         eq("Schematic is still being analyzed. Try again in a moment.",
-                IngameDownload.failure(409, pending));
-        eq("Download quota exceeded.", IngameDownload.failure(402, ""));
-        eq("HTTP 500: Internal error", IngameDownload.failure(500, "Internal\n  error"));
+                IngameDownload.refusal(409, pending));
+        eq("Download quota exceeded.", IngameDownload.refusal(402, ""));
+        eq(null, IngameDownload.refusal(500, "{\"message\":\"Internal error\"}"));
+        eq("Not yours.", IngameDownload.refusal(403, "{\"message\":\"Not\\n yours.\"}"));
+        eq(null, IngameDownload.refusal(400, "{\"message\":[\"format is wrong\"]}"));
+        eq(null, IngameDownload.refusal(404, "<html>Not found</html>"));
+        eq("Too many requests. Wait a moment.", IngameDownload.refusalOf(
+                new CompletionException(new ApiFailure.HttpStatus(429, "slow"))));
+        eq(null, IngameDownload.refusalOf(new CompletionException(new ConnectException())));
 
         IngameDownload.Loss wrapped = IngameDownload.lossOf(new CompletionException(
                 new RuntimeException(new IngameDownload.ConfirmLoss(loss))));

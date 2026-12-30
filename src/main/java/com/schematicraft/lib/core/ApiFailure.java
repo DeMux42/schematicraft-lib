@@ -5,14 +5,18 @@ import com.schematicraft.api.SchematiCraftAPI;
 import java.io.IOException;
 
 public record ApiFailure(Kind kind, String message) {
+    private static final int MAX_BODY_CHARS = 500;
+
     public enum Kind { INVALID_KEY, THROTTLED, UNAVAILABLE, OTHER }
 
     public static final class HttpStatus extends RuntimeException {
         public final int status;
+        public final String body;
 
         public HttpStatus(int status, String body) {
-            super("HTTP " + status + ": " + body);
+            super("HTTP " + status + ": " + IngameDownload.plain(body, MAX_BODY_CHARS));
             this.status = status;
+            this.body = body;
         }
     }
 
@@ -34,7 +38,7 @@ public record ApiFailure(Kind kind, String message) {
     private static ApiFailure ofStatus(int status, String message) {
         return switch (status) {
             case 401 -> new ApiFailure(Kind.INVALID_KEY, message);
-            case 429 -> new ApiFailure(Kind.THROTTLED, IngameDownload.failure(429, null));
+            case 429 -> new ApiFailure(Kind.THROTTLED, IngameDownload.refusal(429, null));
             default -> new ApiFailure(status >= 500 ? Kind.UNAVAILABLE : Kind.OTHER, message);
         };
     }

@@ -1,6 +1,8 @@
 package com.schematicraft.lib.client.gui;
 
+import javax.annotation.Nullable;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 public final class TargetDevice {
     public record Type(String id) {
@@ -24,25 +26,50 @@ public final class TargetDevice {
 
     private final Type type;
     private final Mode mode;
+    private final Supplier<String> loadBlocker;
+    private final boolean blocked;
+    @Nullable private final String helpUrl;
 
-    private TargetDevice(Type type, Mode mode) {
+    private TargetDevice(Type type, Mode mode, Supplier<String> loadBlocker,
+                         boolean blocked, @Nullable String helpUrl) {
         this.type = Objects.requireNonNull(type);
         this.mode = Objects.requireNonNull(mode);
+        this.loadBlocker = Objects.requireNonNull(loadBlocker);
+        this.blocked = blocked;
+        this.helpUrl = helpUrl;
     }
 
     public static TargetDevice of(Type type, Mode mode) {
-        return new TargetDevice(type, mode);
+        return of(type, mode, () -> null);
+    }
+
+    public static TargetDevice of(Type type, Mode mode, Supplier<String> loadBlocker) {
+        return new TargetDevice(type, mode, loadBlocker, false, null);
     }
 
     public static TargetDevice none() {
-        return new TargetDevice(NONE, Mode.CLIENT_ONLY);
+        return of(NONE, Mode.CLIENT_ONLY);
+    }
+
+    public static TargetDevice blocked(Type type, String reason, @Nullable String helpUrl) {
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("A blocked target needs a reason");
+        }
+        return new TargetDevice(type, Mode.CLIENT_ONLY, () -> reason, true, helpUrl);
     }
 
     public Type getType() { return type; }
     public Mode getMode() { return mode; }
     public boolean isAvailable() {
-        return !NONE.equals(type) && TargetCatalog.get(type) != null;
+        return !blocked && !NONE.equals(type) && entry() != null;
     }
+
+    public boolean isBlocked() {
+        return blocked && entry() != null;
+    }
+
+    @Nullable public String loadBlocker() { return loadBlocker.get(); }
+    @Nullable public String helpUrl() { return helpUrl; }
 
     private TargetCatalog.Entry entry() {
         return TargetCatalog.get(type);

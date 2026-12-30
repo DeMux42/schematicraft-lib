@@ -7,6 +7,7 @@ import com.schematicraft.lib.core.ApiFailure;
 import com.schematicraft.lib.core.ApiJsonParser;
 import com.schematicraft.lib.core.IngameDownload;
 import com.schematicraft.lib.core.LibraryState;
+import com.schematicraft.lib.core.TempFiles;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
 import org.slf4j.Logger;
@@ -151,20 +152,15 @@ public class SchematiCraftAPIWrapper {
         }
     }
 
-    public CompletableFuture<SchematiCraftAPI.DownloadResult> downloadSchematic(
-            String schematicId, String format, String targetEditor, boolean confirm) {
-        return download(schematicId, format, targetEditor, null, confirm);
-    }
-
     @javax.annotation.Nullable
     private static String gameRelease() {
         return IngameDownload.release(
                 net.minecraft.SharedConstants.getCurrentVersion().getName());
     }
 
-    private CompletableFuture<SchematiCraftAPI.DownloadResult> download(
-            String schematicId, String format, String targetEditor,
-            @javax.annotation.Nullable String paletteId, boolean confirm) {
+    public CompletableFuture<IngameDownload.Payload> download(
+            String schematicId, @javax.annotation.Nullable String paletteId,
+            String format, String targetEditor, boolean confirm, long maxBytes) {
         String apiKey = ModConfig.getApiKey();
         return CompletableFuture.supplyAsync(() -> {
             try {
@@ -182,32 +178,25 @@ public class SchematiCraftAPIWrapper {
                         .header("X-Schematicraft-Client", clientIdentifier)
                         .GET().build();
 
-                java.nio.file.Path tempFile = java.nio.file.Files.createTempFile(
+                return TempFiles.use(
                         paletteId != null ? "schematicraft_pal_" : "schematicraft_dl_",
-                        "." + format);
-                final java.net.http.HttpResponse<java.nio.file.Path> response;
-                try {
-                    response = HTTP_CLIENT.send(
-                            request, java.net.http.HttpResponse.BodyHandlers.ofFile(tempFile));
-                } catch (Exception sendFailure) {
-                    java.nio.file.Files.deleteIfExists(tempFile);
-                    throw sendFailure;
-                }
+                        "." + format, file -> {
+                    java.net.http.HttpResponse<Path> response = HTTP_CLIENT.send(
+                            request, java.net.http.HttpResponse.BodyHandlers.ofFile(file));
 
-                int status = response.statusCode();
-                if (status >= 400) {
-                    String body = readError(tempFile);
-                    java.nio.file.Files.deleteIfExists(tempFile);
-                    IngameDownload.Loss loss = IngameDownload.parseConfirmLoss(status, body);
-                    if (loss != null) throw new IngameDownload.ConfirmLoss(loss);
-                    throw new RuntimeException(IngameDownload.failure(status, body));
-                }
+                    int status = response.statusCode();
+                    if (status >= 400) {
+                        String body = readError(file);
+                        IngameDownload.Loss loss = IngameDownload.parseConfirmLoss(status, body);
+                        if (loss != null) throw new IngameDownload.ConfirmLoss(loss);
+                        throw new ApiFailure.HttpStatus(status, body);
+                    }
 
-                String downloadId = response.headers().firstValue("X-Download-Id").orElse(null);
-                long size = java.nio.file.Files.size(tempFile);
-                LOGGER.info("[perf] download HTTP: {}ms, file: {} bytes, format: {}, palette: {}",
-                        System.currentTimeMillis() - t0, size, format, paletteId);
-                return new SchematiCraftAPI.DownloadResult(downloadId, tempFile, null);
+                    LOGGER.info("[perf] download HTTP: {}ms, file: {} bytes, format: {}, palette: {}",
+                            System.currentTimeMillis() - t0, Files.size(file), format, paletteId);
+                    return IngameDownload.readPayload(file,
+                            response.headers().firstValue("X-Download-Id").orElse(null), maxBytes);
+                });
             } catch (IngameDownload.ConfirmLoss e) {
                 throw e;
             } catch (Exception e) {
@@ -288,11 +277,6 @@ public class SchematiCraftAPIWrapper {
                 throw e;
             }
         });
-    }
-
-    public CompletableFuture<SchematiCraftAPI.DownloadResult> downloadSchematicWithPalette(
-            String schematicId, String paletteId, String format, String targetEditor) {
-        return download(schematicId, format, targetEditor, paletteId, false);
     }
 
     private String httpGet(String url, String apiKey) throws Exception {
