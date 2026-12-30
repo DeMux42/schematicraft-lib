@@ -14,24 +14,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
-/**
- * The in-game download's request and its confirm step. No Minecraft class in
- * it, so its check runs without the game.
- *
- * <p>The client sends the release it runs, so the server converts for that
- * game, and asks with {@code confirm=true} to be told before a conversion that
- * loses content a player cares about. The server then answers 409
- * {@code CONFIRM_LOSS} with what would be lost instead of the file, and the
- * player decides; "Load anyway" repeats the request without {@code confirm}.
- */
 public final class IngameDownload {
     private IngameDownload() {}
 
-    /** A release as the server reads one: 1.x[.y], or a year release such as 26.3. */
     private static final Pattern RELEASE =
             Pattern.compile("^(1\\.\\d{1,2}(\\.\\d{1,2})?|[2-9]\\d\\.\\d{1,2}(\\.\\d{1,2})?)$");
 
-    /** The website's words for each facet the confirm step names. */
     private static final Map<String, String> FACETS = Map.of(
             "blocks", "Blocks",
             "blocks.modded", "Modded blocks",
@@ -39,17 +27,11 @@ public final class IngameDownload {
             "items", "Items",
             "entities", "Entities");
 
-    /** How many of the report's messages the screen shows, and how long each may be. */
     public static final int MAX_MESSAGES = 4;
     public static final int MAX_MESSAGE_CHARS = 200;
 
-    /** The largest error body read back; a CONFIRM_LOSS body is far smaller. */
     public static final int MAX_ERROR_BYTES = 256 * 1024;
 
-    /**
-     * The game's version name when it is a release, else null, so a snapshot
-     * or a renamed build sends no version and gets what it got before.
-     */
     @Nullable
     public static String release(@Nullable String versionName) {
         if (versionName == null) return null;
@@ -57,7 +39,6 @@ public final class IngameDownload {
         return RELEASE.matcher(v).matches() ? v : null;
     }
 
-    /** The download's query string. */
     public static String query(String format, String targetEditor, @Nullable String release,
                                @Nullable String paletteId, boolean confirm) {
         StringBuilder q = new StringBuilder("format=").append(enc(format))
@@ -68,9 +49,7 @@ public final class IngameDownload {
         return q.toString();
     }
 
-    /** What a download would lose, as the server's 409 CONFIRM_LOSS says it. */
     public record Loss(List<String> lost, List<String> messages) {
-        /** One line per lost facet, in the website's words: "Block data not kept". */
         public List<String> lostLines() {
             List<String> out = new ArrayList<>();
             for (String facet : lost) {
@@ -80,7 +59,6 @@ public final class IngameDownload {
         }
     }
 
-    /** A download the server held back for the player to confirm. */
     public static final class ConfirmLoss extends RuntimeException {
         public final Loss loss;
 
@@ -90,7 +68,6 @@ public final class IngameDownload {
         }
     }
 
-    /** The loss in an error answer, or null for any other answer. */
     @Nullable
     public static Loss parseConfirmLoss(int status, @Nullable String body) {
         if (status != 409 || body == null) return null;
@@ -114,7 +91,6 @@ public final class IngameDownload {
         }
     }
 
-    /** The loss a failed download carries, wherever it sits among the causes. */
     @Nullable
     public static Loss lossOf(@Nullable Throwable ex) {
         for (Throwable c = ex; c != null; c = c.getCause()) {
@@ -123,7 +99,6 @@ public final class IngameDownload {
         return null;
     }
 
-    /** What to tell the player about any other error answer. */
     public static String failure(int status, @Nullable String body) {
         return switch (status) {
             case 409 -> "Schematic is still being analyzed. Try again in a moment.";
@@ -133,11 +108,6 @@ public final class IngameDownload {
         };
     }
 
-    /**
-     * Server text as plain text: no formatting codes, which the game would
-     * apply, and no control characters, on one line and capped. The report's
-     * messages name blocks from an uploaded file.
-     */
     public static String plain(String s, int max) {
         String t = s.replaceAll("\u00a7.?", "")
                 .replaceAll("[\\p{Cntrl}\\s]+", " ")

@@ -12,12 +12,6 @@ import org.lwjgl.glfw.GLFW;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Asked before a download that loses content a player cares about: what does
- * not carry over, in the website's words, and the server's notes on it.
- * "Load anyway" goes back to the library and repeats the download without
- * asking, which then loads as any other.
- */
 public class ConfirmLossScreen extends Screen implements SchematicraftScreen {
     private static final int TEXT_W = 300;
     private static final int LINE_H = 11;
@@ -40,7 +34,6 @@ public class ConfirmLossScreen extends Screen implements SchematicraftScreen {
     protected void init() {
         super.init();
         notes.clear();
-        // The messages are plain text already: no formatting codes survive.
         for (String m : loss.messages()) {
             notes.addAll(this.font.split(Component.literal(m), TEXT_W));
         }
@@ -85,7 +78,6 @@ public class ConfirmLossScreen extends Screen implements SchematicraftScreen {
 
     @Override
     public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        // Skip default
     }
 
     @Override

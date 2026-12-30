@@ -2,13 +2,6 @@ package com.schematicraft.lib.client.gui;
 
 import java.util.Objects;
 
-/**
- * Resolved download destination for one library journey.
- *
- * Target identifiers are strings registered by editor integrations. The shared
- * library therefore needs no editor enum and no editor class imports when a new
- * integration is added.
- */
 public final class TargetDevice {
     public record Type(String id) {
         public Type {
@@ -55,15 +48,6 @@ public final class TargetDevice {
         return TargetCatalog.get(type);
     }
 
-    /**
-     * Display name of the destination.
-     *
-     * <p>Must match the {@code displayName()} of the matching upload source, so
-     * "Download to" and "Upload from" name the same device the same way.
-     *
-     * <p>Falls back to readable text rather than an empty string, because this
-     * value is interpolated into status and error messages.
-     */
     public String getDisplayName() {
         TargetCatalog.Entry entry = entry();
         return entry != null ? entry.label() : "no target";

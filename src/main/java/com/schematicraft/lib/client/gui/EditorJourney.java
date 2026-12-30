@@ -8,14 +8,6 @@ import javax.annotation.Nullable;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/**
- * One editor handoff into Schematicraft.
- *
- * A journey keeps download destination, upload source, and native return screen
- * independent. Editor integrations construct it without adding editor branches
- * to the shared library. Held-item integrations register a small resolver for
- * the shared keybind.
- */
 public final class EditorJourney {
     @FunctionalInterface
     public interface HeldResolver {
@@ -54,7 +46,6 @@ public final class EditorJourney {
         HELD_RESOLVERS.add(resolver);
     }
 
-    /** Resolve the first editor that recognizes the held item. */
     public static EditorJourney resolveHeld() {
         Player player = Minecraft.getInstance().player;
         if (player == null) return browse();
@@ -64,7 +55,6 @@ public final class EditorJourney {
                 EditorJourney journey = resolver.resolve(player);
                 if (journey != null) return journey;
             } catch (RuntimeException ignored) {
-                // A missing or changed optional editor must not break the keybind.
             }
         }
         return browse();
