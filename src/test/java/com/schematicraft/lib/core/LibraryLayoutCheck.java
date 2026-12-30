@@ -62,7 +62,11 @@ public final class LibraryLayoutCheck {
                     scene.box("search", search);
                     scene.text(search, layout.searchHint("Search public schematics", search));
                     Tabs tabs = layout.tabs("Discover", "My Library", "All",
-                            List.of("Medieval", LONG, "Farms", "Starter base", tool, title));
+                            List.of("Medieval", LONG, "Farms", "Starter base", tool, title),
+                            "API key");
+                    if (tabs.apiKey().box().right() != width - 6) {
+                        scene.problems.add("the key button is not at the right end");
+                    }
                     scene.box("separator", tabs.separator());
                     for (Flat tab : all(tabs)) scene.flat("tab " + tab.label(), tab);
                     scene.box("grid", layout.grid());
@@ -93,6 +97,7 @@ public final class LibraryLayoutCheck {
         all.addAll(tabs.bundles());
         if (tabs.more() != null) all.add(tabs.more());
         all.add(tabs.plus());
+        all.add(tabs.apiKey());
         return all;
     }
 
@@ -226,13 +231,19 @@ public final class LibraryLayoutCheck {
     private static void hiddenBundlesAreReachable() {
         List<String> bundles = List.of("Medieval", "Redstone", "Farms", "Starter base", "Spawn");
         Tabs narrow = new LibraryLayout(320, 240, GAME)
-                .tabs("Discover", "My Library", "All", bundles);
-        CHECKS.eq("two bundles fit at 320", 2, narrow.bundles().size());
+                .tabs("Discover", "My Library", "All", bundles, "API key");
+        CHECKS.eq("one bundle fits at 320", 1, narrow.bundles().size());
         CHECKS.eq("the rest go behind the menu", "...", narrow.more().label().text());
-        Tabs wide = new LibraryLayout(480, 270, GAME)
-                .tabs("Discover", "My Library", "All", bundles);
-        CHECKS.eq("all bundles fit at 480", 5, wide.bundles().size());
+        Tabs wide = new LibraryLayout(640, 360, GAME)
+                .tabs("Discover", "My Library", "All", bundles, "API key");
+        CHECKS.eq("all bundles fit at 640", 5, wide.bundles().size());
         CHECKS.eq("then there is no menu", null, wide.more());
+        for (int width = 320; width <= 960; width++) {
+            Tabs tabs = new LibraryLayout(width, 240, GAME)
+                    .tabs("Discover", "My Library", "All", bundles, "API key");
+            CHECKS.eq("the key button is clear of the plus at " + width, true,
+                    tabs.plus().box().right() < tabs.apiKey().box().x());
+        }
         Box anchor = new LibraryLayout(320, 240, GAME).bundleMenuAnchor(narrow.more());
         CHECKS.eq("the menu stays on screen", true, anchor.x() >= 0 && anchor.right() <= 320);
     }

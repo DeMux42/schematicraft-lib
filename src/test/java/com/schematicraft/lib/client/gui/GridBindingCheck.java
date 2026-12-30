@@ -165,6 +165,9 @@ public final class GridBindingCheck {
 
         GridState.forgetAccount();
         CHECKS.eq("a new account starts clean", "", grid().getSearchText());
+        reopened.setLayout(METRICS, VIEW_H);
+        CHECKS.eq("a tab shown again is the one to come back to",
+                GridState.Scope.MY_LIBRARY, grid().getScope());
     }
 
     private static void bundleCyclingWraps() {

@@ -37,6 +37,8 @@ public final class Words {
     public static final String LIBRARY_FAILED = "Could not load your library.";
     public static final String ADD_SCREENSHOTS = "Add screenshots";
     public static final String MORE_BUNDLES = "More bundles";
+    public static final String API_KEY = "API key";
+    public static final String CHANGE_API_KEY = "Change your API key";
     public static final String ADD_FAILED = "Could not add screenshots.";
 
     private Words() {}

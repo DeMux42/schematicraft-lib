@@ -5,6 +5,7 @@ import com.schematicraft.lib.client.CameraMode;
 import com.schematicraft.lib.client.ClientAccount;
 import com.schematicraft.lib.client.ThumbnailCache;
 import com.schematicraft.lib.client.preview.SchematicPreviewRenderer;
+import com.schematicraft.lib.client.screen.ApiKeyScreen;
 import com.schematicraft.lib.config.ModConfig;
 import com.schematicraft.lib.core.ApiFailure;
 import com.schematicraft.lib.core.BundleEntry;
@@ -99,7 +100,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     private static final int ACTION_ADD_SCREENSHOTS = 4;
     private static final int ACTION_SCOPE = 5;
     private static final int ACTION_MORE_BUNDLES = 6;
-    private static final int ACTION_COUNT = 7;
+    private static final int ACTION_API_KEY = 7;
+    private static final int ACTION_COUNT = 8;
     private int actionFocus = ACTION_NONE;
     private GridState.Scope focusedScope = GridState.Scope.DISCOVER;
 
@@ -160,7 +162,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
 
     private void arrange() {
         tabs = layout.tabs("Discover", "My Library", "All",
-                gridState.getPinnedBundles().stream().map(GridState.BundleTabInfo::name).toList());
+                gridState.getPinnedBundles().stream().map(GridState.BundleTabInfo::name).toList(),
+                Words.API_KEY);
         uploadCard = uploadCard();
         searchField.setWidth(layout.search(uploadCard).w());
 
@@ -518,6 +521,10 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         renderBundleTab(graphics, tabs.plus(), false, mouseX, mouseY);
         if (tabs.plus().box().contains(mouseX, mouseY)) {
             scheduleTooltip(List.of(Component.literal("New bundle")), mouseX, mouseY);
+        }
+        renderFlat(graphics, tabs.apiKey(), ACTION_API_KEY);
+        if (tabs.apiKey().box().contains(mouseX, mouseY)) {
+            scheduleTooltip(List.of(Component.literal(Words.CHANGE_API_KEY)), mouseX, mouseY);
         }
 
         if (actionFocus == ACTION_SCOPE) {
@@ -1164,6 +1171,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             case ACTION_SCOPE -> Component.translatable("gui.narrate.tab",
                     focusedScope == GridState.Scope.DISCOVER ? "Discover" : "My Library");
             case ACTION_MORE_BUNDLES -> buttonNarration(Words.MORE_BUNDLES);
+            case ACTION_API_KEY -> buttonNarration(Words.API_KEY);
             default -> Component.literal(searchHint());
         });
     }
@@ -1214,6 +1222,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             case ACTION_UPLOAD -> openUploadScreen();
             case ACTION_ADD_SCREENSHOTS -> addScreenshots();
             case ACTION_MORE_BUNDLES -> openMoreBundles();
+            case ACTION_API_KEY -> openApiKeyScreen();
             case ACTION_PALETTE -> openPaletteScreen();
             case ACTION_RETRY -> {
                 retryVisibleFailure();
@@ -1470,6 +1479,10 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         Minecraft.getInstance().setScreen(new PaletteScreen(selected, journey));
     }
 
+    private void openApiKeyScreen() {
+        Minecraft.getInstance().setScreen(new ApiKeyScreen(new LibraryScreen(journey)));
+    }
+
     private void handleTabBarClick(double mouseX, double mouseY) {
         if (tabs.discover().box().contains(mouseX, mouseY)) {
             switchScope(GridState.Scope.DISCOVER);
@@ -1482,6 +1495,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         } else if (tabs.plus().box().contains(mouseX, mouseY)) {
             Minecraft.getInstance().setScreen(
                     new NewBundleScreen(new LibraryScreen(journey), null));
+        } else if (tabs.apiKey().box().contains(mouseX, mouseY)) {
+            openApiKeyScreen();
         } else {
             for (int i = 0; i < tabs.bundles().size(); i++) {
                 if (tabs.bundles().get(i).box().contains(mouseX, mouseY)) {

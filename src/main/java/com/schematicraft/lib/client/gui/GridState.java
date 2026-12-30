@@ -100,6 +100,7 @@ public class GridState {
     public void setLayout(RowLayout.Metrics metrics, int viewHeight) {
         this.metrics = metrics;
         this.viewHeight = viewHeight;
+        lastScope = scope;
         refresh();
     }
 

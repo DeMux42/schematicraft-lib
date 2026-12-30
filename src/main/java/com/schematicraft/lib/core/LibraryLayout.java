@@ -65,7 +65,7 @@ public final class LibraryLayout {
                        Line action, @Nullable Line detail) {}
 
     public record Tabs(Flat discover, Flat library, Box separator, Flat all,
-                       List<Flat> bundles, @Nullable Flat more, Flat plus) {}
+                       List<Flat> bundles, @Nullable Flat more, Flat plus, Flat apiKey) {}
 
     public record Bar(@Nullable Box preview, Line title, @Nullable Line details,
                       Card load, Flat palette, @Nullable Flat addScreenshots) {}
@@ -109,27 +109,33 @@ public final class LibraryLayout {
         return width >= WIDE;
     }
 
-    public Tabs tabs(String discover, String library, String all, List<String> bundles) {
+    public Tabs tabs(String discover, String library, String all, List<String> bundles,
+                     String apiKey) {
         Flat first = tab(discover, EDGE);
         Flat second = tab(library, first.box().right() + TAB_GAP);
         Box separator = new Box(second.box().right() + TAB_GAP, TAB_Y + 2, 1, TAB_H - 4);
         Flat third = tab(all, separator.x() + 5);
+        Flat key = tab(apiKey, width - EDGE - tabWidth(apiKey));
 
         List<Flat> shown = new ArrayList<>();
         int x = third.box().right() + TAB_GAP;
         for (String bundle : bundles) {
             Flat tab = tab(cut(bundle, TAB_NAME_W), x);
-            if (tab.box().right() + TABS_END_W > width) break;
+            if (tab.box().right() + TABS_END_W + GAP > key.box().x()) break;
             shown.add(tab);
             x = tab.box().right() + TAB_GAP;
         }
         Flat more = shown.size() < bundles.size() ? tab(MORE, x) : null;
         return new Tabs(first, second, separator, third, shown, more,
-                tab(PLUS, more == null ? x : more.box().right() + TAB_GAP));
+                tab(PLUS, more == null ? x : more.box().right() + TAB_GAP), key);
+    }
+
+    private int tabWidth(String label) {
+        return widthOf(label) + 8;
     }
 
     private Flat tab(String label, int x) {
-        return new Flat(new Box(x, TAB_Y, widthOf(label) + 8, TAB_H),
+        return new Flat(new Box(x, TAB_Y, tabWidth(label), TAB_H),
                 new Line(label, x + 4, TAB_Y + 3));
     }
 
