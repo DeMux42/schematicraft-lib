@@ -4,6 +4,7 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Stream;
 
 public class LibraryState {
     private static final LibraryState INSTANCE = new LibraryState();
@@ -23,7 +24,9 @@ public class LibraryState {
     public synchronized List<BundleEntry> getBundles() { return bundles; }
     public synchronized List<SchematicEntry> getUnbundled() { return unbundled; }
     public synchronized boolean isKnownToOwn(String schematicId) {
-        return unbundled.stream().anyMatch(schematic -> schematic.id().equals(schematicId));
+        return Stream.concat(unbundled.stream(),
+                        bundles.stream().flatMap(bundle -> bundle.schematics().stream()))
+                .anyMatch(schematic -> schematic.isOwn() && schematic.id().equals(schematicId));
     }
 
     public synchronized boolean isLibraryLoaded() { return libraryLoaded; }

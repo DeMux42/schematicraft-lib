@@ -39,18 +39,35 @@ public final class AccountSessionCheck {
         offlineDiscoverWaitsForRetry();
         failuresAreTyped();
         unexpectedShapesAreNotEmptyResults();
-        onlyUnbundledBuildsAreKnownToBeOwn();
+        anOlderServerMarksOnlyUnbundledBuildsAsOwn();
+        theServerSaysWhichBuildsAreOwn();
         countsAddedScreenshots();
         CHECKS.finish();
     }
 
-    private static void onlyUnbundledBuildsAreKnownToBeOwn() {
+    private static LibraryState loaded(String json) {
         LibraryState library = LibraryState.get();
         library.reset();
-        library.completeLoad(library.beginLoad(),
-                List.of(new BundleEntry("b", "Bundle", null,
-                        List.of(new SchematicEntry("theirs", "Maybe theirs")))),
-                List.of(PRIVATE_A));
+        ApiJsonParser.LibraryData data = ApiJsonParser.parseLibrary(json);
+        library.completeLoad(library.beginLoad(), data.bundles(), data.unbundled());
+        return library;
+    }
+
+    private static void theServerSaysWhichBuildsAreOwn() {
+        LibraryState library = loaded("{\"bundles\":[{\"id\":\"b\",\"schematics\":["
+                + "{\"id\":\"mine\",\"isOwner\":true},{\"id\":\"theirs\",\"isOwner\":false}]}],"
+                + "\"unbundled\":[{\"id\":\"loose\",\"isOwner\":true},"
+                + "{\"id\":\"saved\",\"isOwner\":false}]}");
+        CHECKS.eq("an own build in a bundle", true, library.isKnownToOwn("mine"));
+        CHECKS.eq("a stranger's build in a bundle", false, library.isKnownToOwn("theirs"));
+        CHECKS.eq("an own build outside bundles", true, library.isKnownToOwn("loose"));
+        CHECKS.eq("a stranger's build outside bundles", false, library.isKnownToOwn("saved"));
+        library.reset();
+    }
+
+    private static void anOlderServerMarksOnlyUnbundledBuildsAsOwn() {
+        LibraryState library = loaded("{\"bundles\":[{\"id\":\"b\",\"schematics\":"
+                + "[{\"id\":\"theirs\"}]}],\"unbundled\":[{\"id\":\"a1\"}]}");
         CHECKS.eq("an unbundled build is own", true, library.isKnownToOwn("a1"));
         CHECKS.eq("a bundled build may be a stranger's", false, library.isKnownToOwn("theirs"));
         CHECKS.eq("a build outside the library is not own", false, library.isKnownToOwn("x"));

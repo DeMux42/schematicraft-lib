@@ -17,7 +17,7 @@ public class ApiJsonParser {
             JsonArray schemsArr = b.getAsJsonArray("schematics");
             if (schemsArr != null) {
                 for (JsonElement se : schemsArr) {
-                    schems.add(parseSchematic(se.getAsJsonObject()));
+                    schems.add(parseSchematic(se.getAsJsonObject(), false));
                 }
             }
             bundles.add(new BundleEntry(
@@ -26,7 +26,7 @@ public class ApiJsonParser {
         }
 
         for (JsonElement se : requiredArray(root, "unbundled")) {
-            unbundled.add(parseSchematic(se.getAsJsonObject()));
+            unbundled.add(parseSchematic(se.getAsJsonObject(), true));
         }
 
         return new LibraryData(bundles, unbundled);
@@ -51,7 +51,7 @@ public class ApiJsonParser {
                     intVal(r, "downloads"),
                     true,
                     intVal(r, "blockCount"),
-                    dim(r, "width"), dim(r, "height"), dim(r, "length")));
+                    dim(r, "width"), dim(r, "height"), dim(r, "length"), false));
         }
 
         return new SearchPage(out,
@@ -109,7 +109,7 @@ public class ApiJsonParser {
         return value.getAsJsonArray();
     }
 
-    private static SchematicEntry parseSchematic(JsonObject obj) {
+    private static SchematicEntry parseSchematic(JsonObject obj, boolean ownUnlessTold) {
         return new SchematicEntry(
                 str(obj, "id"), str(obj, "title"),
                 str(obj, "description"), null,
@@ -117,7 +117,8 @@ public class ApiJsonParser {
                 intVal(obj, "downloadCount"),
                 boolVal(obj, "isPublished"),
                 intVal(obj, "blockCount"),
-                dim(obj, "width"), dim(obj, "height"), dim(obj, "length"));
+                dim(obj, "width"), dim(obj, "height"), dim(obj, "length"),
+                obj.has("isOwner") ? boolVal(obj, "isOwner") : ownUnlessTold);
     }
 
     private static int dim(JsonObject obj, String key) {

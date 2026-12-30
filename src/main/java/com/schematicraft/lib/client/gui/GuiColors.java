@@ -8,13 +8,13 @@ public final class GuiColors {
     public static final int BOTTOM_BAR_BG = 0xFF0D0D0D;
     public static final int STATUS_BAR_BG = 0xFF080808;
 
-    public static final int BORDER_DARK = 0xFF1A1A1A;
     public static final int BORDER_SEPARATOR = 0xFF222222;
 
     public static final int TEXT_PRIMARY = 0xFFE0E0E0;
     public static final int TEXT_SECONDARY = 0xFFAAAAAA;
     public static final int TEXT_DIM = 0xFF666666;
-    public static final int TEXT_DISABLED = 0xFF333333;
+
+    public static final int SEARCH_HINT = 0xFF555555;
 
     public static final int SELECTED = 0xFF55FF55;
     public static final int HOVER_TEXT = 0xFFFFFFFF;
@@ -30,6 +30,12 @@ public final class GuiColors {
     public static final int SUCCESS = 0xFF55FF55;
 
     public static final int BTN_BG = 0xFF222222;
+    public static final int BTN_BORDER = 0xFF444444;
+    public static final int BTN_TEXT = 0xFFCCCCCC;
+
+    public static final int BTN_DISABLED_BG = 0xFF1A1A1A;
+    public static final int BTN_DISABLED_BORDER = 0xFF2A2A2A;
+    public static final int BTN_DISABLED_TEXT = 0xFF777777;
 
     public static final int BTN_PRIMARY_BG = 0xFF1A3A1A;
     public static final int BTN_PRIMARY_BORDER = 0xFF2A5A2A;
@@ -39,9 +45,10 @@ public final class GuiColors {
     public static final int BTN_UPLOAD_BORDER = 0xFF2A2A4A;
     public static final int BTN_UPLOAD_TEXT = 0xFF88AAFF;
 
-    public static final int BTN_CAMERA_BG = 0xFF2A2A1A;
-    public static final int BTN_CAMERA_BORDER = 0xFF4A4A2A;
-    public static final int BTN_CAMERA_TEXT = 0xFFFFCC44;
+    public static final int SLOT_READY = 0x3055FF55;
+    public static final int SLOT_EMPTY = 0x18FFFFFF;
+    public static final int SLOT_BORDER = 0xFF3A3A3A;
+    public static final int LINK_OFF = 0xFF555555;
 
     public static final int TILE_BORDER = 0xFF1A1A22;
     public static final int TILE_BG = 0xFF111118;
@@ -50,10 +57,6 @@ public final class GuiColors {
     public static final int TILE_SELECTED_BORDER = 0xFF55FF55;
     public static final int TILE_SELECTED_BG = 0xFF0A200A;
     public static final int TILE_NAME = 0xFF888888;
-
-    public static final int TARGET_SERVER = 0xFF55AA55;
-    public static final int TARGET_CLIENT = 0xFFAAAA55;
-    public static final int TARGET_NONE = 0xFF555555;
 
     public static final int SCROLLBAR_TRACK = 0xFF0A0A0A;
     public static final int SCROLLBAR_THUMB = 0xFF333333;

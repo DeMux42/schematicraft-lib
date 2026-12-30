@@ -10,7 +10,7 @@ public final class ScreenshotAdder {
     public interface Host {
         CompletableFuture<Integer> send(String schematicId, List<Path> screenshots);
         void added(int count, boolean someWereLost);
-        void failed(Throwable failure);
+        void failed(Throwable failure, boolean canRetry);
         void allWereLost();
     }
 
@@ -49,8 +49,9 @@ public final class ScreenshotAdder {
                 .whenCompleteAsync((count, failure) -> {
                     if (!account.isCurrent(batch.session)) return;
                     if (failure != null) {
-                        failed.add(batch);
-                        host.failed(failure);
+                        boolean canRetry = ApiFailure.mayPass(failure);
+                        if (canRetry) failed.add(batch);
+                        host.failed(failure, canRetry);
                     } else {
                         host.added(count, batch.lostOne);
                     }

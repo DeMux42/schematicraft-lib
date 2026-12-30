@@ -13,10 +13,11 @@ public record SchematicEntry(
         int blockCount,
         int width,
         int height,
-        int length
+        int length,
+        boolean isOwn
 ) {
     public SchematicEntry(String id, String title) {
-        this(id, title, null, null, null, 0, false, 0, 0, 0, 0);
+        this(id, title, null, null, null, 0, false, 0, 0, 0, 0, false);
     }
 
     public boolean hasBlockCount() {

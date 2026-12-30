@@ -35,6 +35,7 @@ public final class Words {
     public static final String SEARCH_FAILED = "Search failed.";
     public static final String LIBRARY_FAILED = "Could not load your library.";
     public static final String ADD_SCREENSHOTS = "Add screenshots";
+    public static final String MORE_BUNDLES = "More bundles";
     public static final String ADD_FAILED = "Could not add screenshots.";
 
     private Words() {}

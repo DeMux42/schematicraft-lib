@@ -3,7 +3,6 @@ package com.schematicraft.lib.client.gui;
 import com.schematicraft.lib.core.PopupList;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.List;
@@ -19,11 +18,12 @@ final class PopupMenu {
     private final List<Row> rows;
     private final PopupList list;
 
-    PopupMenu(Button anchor, int screenHeight, List<Row> rows, int selected) {
-        this.left = anchor.getX();
-        this.right = anchor.getRight();
+    PopupMenu(int left, int right, int anchorTop, int anchorBottom, int screenHeight,
+              List<Row> rows, int selected) {
+        this.left = left;
+        this.right = right;
         this.rows = rows;
-        this.list = new PopupList(anchor.getY(), anchor.getBottom(), screenHeight,
+        this.list = new PopupList(anchorTop, anchorBottom, screenHeight,
                 rows.size(), selected);
     }
 
@@ -55,6 +55,10 @@ final class PopupMenu {
 
     int highlighted() {
         return list.highlighted();
+    }
+
+    String highlightedLabel() {
+        return rows.get(list.highlighted()).label();
     }
 
     void render(GuiGraphics graphics, Font font) {

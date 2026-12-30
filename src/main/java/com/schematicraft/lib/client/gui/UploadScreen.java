@@ -342,7 +342,7 @@ public class UploadScreen extends DialogScreen {
         if (buildAvailable && !boundIsListed) {
             rows.add(0, row(bound.label(), true, () -> { }));
         }
-        if (!rows.isEmpty()) popup = new PopupMenu(buildButton, this.height, rows, selected);
+        if (!rows.isEmpty()) popup = popupAt(buildButton, rows, selected);
     }
 
     private void openBundlePopup() {
@@ -356,7 +356,12 @@ public class UploadScreen extends DialogScreen {
         rows.add(new PopupMenu.Row("+ New bundle", GuiColors.INFO,
                 () -> Minecraft.getInstance().setScreen(
                         new NewBundleScreen(this, draft::setBundleId))));
-        popup = new PopupMenu(bundleButton, this.height, rows, selected);
+        popup = popupAt(bundleButton, rows, selected);
+    }
+
+    private PopupMenu popupAt(Button anchor, List<PopupMenu.Row> rows, int selected) {
+        return new PopupMenu(anchor.getX(), anchor.getRight(), anchor.getY(), anchor.getBottom(),
+                this.height, rows, selected);
     }
 
     private static PopupMenu.Row row(String label, boolean chosen, Runnable pick) {

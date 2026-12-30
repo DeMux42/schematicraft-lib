@@ -14,8 +14,7 @@ import java.util.Objects;
 import java.util.function.Supplier;
 
 public final class TargetCatalog {
-    public record Receiver(Supplier<ItemStack> stack, String label,
-                           String emptyHint) {}
+    public record Receiver(Supplier<ItemStack> stack, String emptyHint) {}
 
     public record Entry(
             TargetDevice.Type type,
@@ -63,7 +62,6 @@ public final class TargetCatalog {
             return item == null ? ItemStack.EMPTY : new ItemStack(item);
         }
 
-        public boolean isInstalled() { return !icon().isEmpty(); }
         public boolean hasReceiver() { return receiver != null; }
 
         public ItemStack receiverStack() {
@@ -94,6 +92,4 @@ public final class TargetCatalog {
     public static List<Entry> all() {
         return new ArrayList<>(ENTRIES.values());
     }
-
-    public static boolean isEmpty() { return ENTRIES.isEmpty(); }
 }

@@ -29,7 +29,6 @@ public class GridState {
 
     public record BundleTabInfo(String id, String name) {}
 
-    private static final int MAX_BUNDLE_TABS = 7;
     private static final int ALL_BUNDLES = -1;
 
     private static final class View {
@@ -121,7 +120,6 @@ public class GridState {
     private void rebuild() {
         LibraryState library = LibraryState.get();
         bundleTabs = library.getBundles().stream()
-                .limit(MAX_BUNDLE_TABS)
                 .map(b -> new BundleTabInfo(b.id(), b.name()))
                 .toList();
 

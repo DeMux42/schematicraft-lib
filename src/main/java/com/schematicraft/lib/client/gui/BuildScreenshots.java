@@ -18,7 +18,7 @@ final class BuildScreenshots implements ScreenshotAdder.Host {
     static final ScreenshotAdder ADDER = new ScreenshotAdder(new BuildScreenshots(),
             ClientAccount.session(), task -> Minecraft.getInstance().execute(task));
 
-    private BuildScreenshots() {}
+    BuildScreenshots() {}
 
     static CameraSession.Destination cameraFor(String schematicId, EditorJourney journey) {
         return ADDER.batchFor(schematicId,
@@ -42,8 +42,9 @@ final class BuildScreenshots implements ScreenshotAdder.Host {
     }
 
     @Override
-    public void failed(Throwable failure) {
+    public void failed(Throwable failure, boolean canRetry) {
         LOGGER.warn("Screenshots could not be added", failure);
+        if (!canRetry) LibraryScreen.announce(Words.ADD_FAILED, GuiColors.ERROR);
     }
 
     @Override

@@ -14,6 +14,7 @@ import com.schematicraft.lib.core.DoubleClick;
 import com.schematicraft.lib.core.FocusRing;
 import com.schematicraft.lib.core.HeldKeys;
 import com.schematicraft.lib.core.ImageScale;
+import com.schematicraft.lib.core.LibraryLayout;
 import com.schematicraft.lib.core.LibraryState;
 import com.schematicraft.lib.core.RowLayout;
 import com.schematicraft.lib.core.SchematicEntry;
@@ -42,51 +43,23 @@ import java.util.function.BooleanSupplier;
 public class LibraryScreen extends Screen implements SchematicraftScreen, SchematicLoader.Display {
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    private static final int COLS = 8;
-    private static final int TAB_BAR_H = 20;
-    private static final int TAB_Y_OFFSET = 3;
-    private static final int TAB_H = 14;
-    private static final int TAB_PAD_X = 4;
-    private static final int TAB_PAD_INNER = 8;
-    private static final int TAB_NAME_MAX_LEN = 12;
-    private static final int SEARCH_BAR_H = 18;
-    private static final int SEARCH_FIELD_H = 14;
-    private static final int BOTTOM_BAR_H = 76;
-    private static final int STATUS_BAR_H = 14;
-    private static final int GRID_PADDING = 6;
-    private static final int TILE_GAP = 3;
-    private static final int TILE_NAME_H = 12;
-    private static final int SCROLLBAR_W = 6;
-    private static final int SCROLLBAR_MARGIN = 2;
-    private static final int SCROLLBAR_THUMB_MIN_H = 20;
-    private static final int BUNDLE_HEADER_H = 16;
-    private static final int PREVIEW_X = 4;
-    private static final int PREVIEW_W = 100;
-    private static final int INFO_X = 110;
-    private static final int LOAD_BTN_W = 100;
-    private static final int ACTION_BTN_W = 60;
-    private static final int ACTION_BTN_H = 16;
-    private static final int BTN_GAP = 4;
-    private static final int BTN_Y_OFFSET = 40;
-    private static final int TARGET_INFO_MARGIN = 140;
-    private static final int TARGET_ICON_SIZE = 16;
-    private static final int TARGET_SLOT_GAP = 9;
-    private static final String PLUS_LABEL = "+";
     private static final int TOOLTIP_WRAP_W = 220;
     private static final int SOURCE_REFRESH_TICKS = 10;
+    private static final int NUMBERED_BUNDLES = 7;
+    private static final int SCROLLBAR_THUMB_MIN_H = 20;
     private static final double DRAG_THRESHOLD = 3;
     private static final int RETRY_PAD = 12;
     private static final int RETRY_H = 20;
     private static final int FAILURE_STRIP_H = 36;
 
-    private int gridTop;
-    private int gridBottom;
-    private int gridHeight;
-    private int gridWidth;
-    private int tileSize;
-    private int tileThumbH;
-    private int tileTotalH;
-    private int btnY;
+    private LibraryLayout layout;
+    private LibraryLayout.Tabs tabs;
+    private LibraryLayout.Card uploadCard;
+    @Nullable private LibraryLayout.Bar bar;
+    private LibraryLayout.StatusBar statusBar;
+    private LibraryLayout.Box grid;
+    private LibraryLayout.Box scrollbar;
+    private RowLayout.Metrics tiles;
 
     private final GridState gridState = new GridState();
     private final EditorJourney journey;
@@ -107,31 +80,26 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     private List<Component> pendingTooltip = null;
     private int tooltipX, tooltipY;
 
-    private int plusTabX = -1;
-    private int plusTabW = 0;
-
-    private final List<int[]> bundleTabBounds = new ArrayList<>();
+    @Nullable private PopupMenu moreBundles;
 
     private long libraryRevision = -1;
     private long discoverRevision = -1;
     private long accountGeneration = ClientAccount.session().generation();
     private boolean showsLibraryProgress = false;
 
-    private int discoverTabX = -1, discoverTabW = 0;
-    private int libraryTabX = -1, libraryTabW = 0;
-
     private boolean previewExpanded = false;
     private boolean previewPressed = false;
     private double previewDragged = 0;
 
     private static final int ACTION_NONE = FocusRing.NONE;
-    private static final int ACTION_LOAD = 0;
-    private static final int ACTION_UPLOAD = 1;
-    private static final int ACTION_CAMERA = 2;
+    private static final int ACTION_UPLOAD = 0;
+    private static final int ACTION_RETRY = 1;
+    private static final int ACTION_LOAD = 2;
     private static final int ACTION_PALETTE = 3;
-    private static final int ACTION_SCOPE = 4;
-    private static final int ACTION_RETRY = 5;
-    private static final int ACTION_COUNT = 6;
+    private static final int ACTION_ADD_SCREENSHOTS = 4;
+    private static final int ACTION_SCOPE = 5;
+    private static final int ACTION_MORE_BUNDLES = 6;
+    private static final int ACTION_COUNT = 7;
     private int actionFocus = ACTION_NONE;
     private GridState.Scope focusedScope = GridState.Scope.DISCOVER;
 
@@ -150,19 +118,16 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     protected void init() {
         super.init();
 
-        gridTop = TAB_BAR_H + SEARCH_BAR_H;
-        gridBottom = this.height - BOTTOM_BAR_H - STATUS_BAR_H;
-        gridHeight = gridBottom - gridTop;
-        gridWidth = this.width - (GRID_PADDING * 2) - SCROLLBAR_W;
-        tileSize = (gridWidth - (TILE_GAP * (COLS - 1))) / COLS;
-        tileThumbH = tileSize * 9 / 16;
-        tileTotalH = tileThumbH + TILE_NAME_H;
-        btnY = gridBottom + BTN_Y_OFFSET;
+        moreBundles = null;
+        layout = new LibraryLayout(this.width, this.height, this.font::width);
+        grid = layout.grid();
+        scrollbar = layout.scrollbar();
+        tiles = layout.tiles();
 
-        searchField = new EditBox(this.font, GRID_PADDING, TAB_BAR_H + 2,
-                this.width - GRID_PADDING * 2, SEARCH_FIELD_H, Component.literal(""));
+        LibraryLayout.Box search = layout.search(uploadCard());
+        searchField = new EditBox(this.font, search.x(), search.y(), search.w(), search.h(),
+                Component.literal(""));
         searchField.setMaxLength(100);
-        searchField.setHint(Component.literal("Type to filter..."));
         searchField.setValue(gridState.getSearchText());
         searchField.setResponder(text -> {
             if (!gridState.setSearchText(text)) return;
@@ -170,9 +135,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             gridState.setViewHeight(gridViewHeight());
             actionFocus = ACTION_NONE;
         });
-        searchField.setHint(Component.literal(gridState.isDiscover()
-                ? Words.SEARCH_HINT
-                : "Type to filter..."));
         searchField.setCanLoseFocus(false);
         searchField.setFocused(true);
         this.addRenderableWidget(searchField);
@@ -183,9 +145,9 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
                 .bounds((this.width - retryW) / 2, 0, retryW, RETRY_H).build();
 
         if (LibraryState.get().needsLoad() && ModConfig.hasApiKey()) loadLibrary();
-        gridState.setLayout(new RowLayout.Metrics(COLS, GRID_PADDING, tileSize, tileTotalH,
-                BUNDLE_HEADER_H, TILE_GAP), gridViewHeight());
+        gridState.setLayout(tiles, gridViewHeight());
         refreshReadiness();
+        arrange();
 
         if (handoffStatus != null) {
             setStatus(handoffStatus, handoffStatusColor, handoffStatusDurationMs);
@@ -194,6 +156,97 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             String notice = journey.takeOpeningNotice();
             if (notice != null) setStatus(notice, GuiColors.WARNING, 8000);
         }
+    }
+
+    private void arrange() {
+        tabs = layout.tabs("Discover", "My Library", "All",
+                gridState.getPinnedBundles().stream().map(GridState.BundleTabInfo::name).toList());
+        uploadCard = uploadCard();
+        searchField.setWidth(layout.search(uploadCard).w());
+
+        SchematicEntry selected = gridState.getSelectedSchematic();
+        bar = selected == null ? null : layout.bar(titleOf(selected), detailsOf(selected),
+                targetDevice.getLoadButtonText(), loadDetail(), loadIcons().size(),
+                "Palette", isOwn(selected) ? Words.ADD_SCREENSHOTS : null);
+
+        int count = gridState.getSchematicCount();
+        statusBar = layout.status(count + " schematic" + (count != 1 ? "s" : ""),
+                "Type: filter | Arrows: navigate | Enter: load | Esc: back",
+                gridState.getStatusText());
+        if (actionFocus != ACTION_NONE && !isActionShown(actionFocus)) actionFocus = ACTION_NONE;
+    }
+
+    private LibraryLayout.Card uploadCard() {
+        return layout.upload(uploadLabel(), !uploadIcon().isEmpty());
+    }
+
+    private String searchHint() {
+        return gridState.isDiscover() ? Words.SEARCH_HINT : "Type to filter...";
+    }
+
+    private static String titleOf(SchematicEntry schematic) {
+        return schematic.title() != null ? schematic.title() : "Untitled";
+    }
+
+    private static boolean isOwn(@Nullable SchematicEntry schematic) {
+        return schematic != null && LibraryState.get().isKnownToOwn(schematic.id());
+    }
+
+    private String detailsOf(SchematicEntry selected) {
+        List<String> details = new ArrayList<>();
+        if (gridState.isDiscover()) {
+            details.add(selected.ownerName() != null ? "by " + selected.ownerName() : "public");
+        } else {
+            String bundleId = gridState.getSelectedBundleId();
+            String bundleName = bundleId != null ? findBundleName(bundleId) : "Unbundled";
+            if (bundleName != null) details.add(bundleName);
+        }
+        if (selected.hasBlockCount()) details.add(formatCount(selected.blockCount()) + " blocks");
+        if (selected.hasDimensions()) details.add(selected.dimensionsLabel());
+        return String.join("  ", details);
+    }
+
+    @Nullable
+    private TargetCatalog.Entry targetEntry() {
+        return TargetCatalog.get(targetDevice.getType());
+    }
+
+    private String loadDetail() {
+        TargetCatalog.Entry entry = targetEntry();
+        if (entry == null) return "Browse only";
+        if (loadBlocker == null) return entry.label();
+        boolean awaitsItem = targetDevice.isAvailable() && entry.hasReceiver()
+                && !Words.TARGET_CHANGED.equals(loadBlocker) && entry.receiverStack().isEmpty();
+        return awaitsItem ? entry.receiver().emptyHint() : Words.UNAVAILABLE;
+    }
+
+    private List<ItemStack> loadIcons() {
+        TargetCatalog.Entry entry = targetEntry();
+        if (entry == null) return List.of(ItemStack.EMPTY);
+        return targetDevice.isAvailable() && entry.hasReceiver()
+                ? List.of(entry.icon(), entry.receiverStack()) : List.of(entry.icon());
+    }
+
+    @Nullable
+    private UploadSource shownUploadSource() {
+        var draftBuild = UploadScreen.DESK.draft().build();
+        return UploadScreen.DESK.holdsWork() && draftBuild != null
+                ? draftBuild.source() : journey.uploadSource();
+    }
+
+    private ItemStack uploadIcon() {
+        UploadSource source = shownUploadSource();
+        if (source != null) return source.icon();
+        TargetCatalog.Entry entry = targetEntry();
+        return entry != null ? entry.icon() : ItemStack.EMPTY;
+    }
+
+    private String uploadLabel() {
+        if (UploadScreen.DESK.holdsWork()) return Words.RESUME_UPLOAD;
+        UploadSource source = journey.uploadSource();
+        TargetCatalog.Entry entry = targetEntry();
+        String tool = source != null ? source.displayName() : entry != null ? entry.label() : null;
+        return tool == null ? "Upload" : "Upload from " + tool;
     }
 
     private static String handoffStatus = null;
@@ -248,7 +301,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
 
     private int gridViewHeight() {
         boolean coversTiles = visibleFailure() != null && gridState.getSchematicCount() > 0;
-        return coversTiles ? gridHeight - FAILURE_STRIP_H : gridHeight;
+        return coversTiles ? grid.h() - FAILURE_STRIP_H : grid.h();
     }
 
     private boolean syncGrid() {
@@ -263,6 +316,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         accountGeneration = generation;
         libraryRevision = library.revision();
         discoverRevision = discover.revision();
+        moreBundles = null;
         if (accountChanged) {
             previewExpanded = false;
             showScopeText();
@@ -368,7 +422,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         DiscoverState discover = DiscoverState.get();
         if (!gridState.isDiscover() || !discover.canLoadMore()) return;
 
-        if (gridState.getScrollOffset() >= gridState.getMaxScroll() - tileTotalH) {
+        if (gridState.getScrollOffset() >= gridState.getMaxScroll() - tiles.cellHeight()) {
             fetchDiscover(discover.getQuery(), discover.getPage() + 1);
         }
     }
@@ -391,20 +445,29 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         pendingTooltip = null;
+        arrange();
 
         graphics.fill(0, 0, this.width, this.height, GuiColors.SCREEN_BG);
 
         renderTabBar(graphics, mouseX, mouseY);
 
         super.render(graphics, mouseX, mouseY, partialTick);
+        if (searchField.getValue().isEmpty()) {
+            drawLine(graphics, layout.searchHint(searchHint(), layout.search(uploadCard)),
+                    GuiColors.SEARCH_HINT);
+        }
+
+        renderUpload(graphics, mouseX, mouseY);
 
         renderGrid(graphics, mouseX, mouseY);
 
         renderBottomBar(graphics, mouseX, mouseY);
 
-        renderStatusBar(graphics);
+        renderStatusBar(graphics, mouseX, mouseY);
 
-        if (pendingTooltip != null && !previewExpanded) {
+        if (moreBundles != null) {
+            moreBundles.render(graphics, this.font);
+        } else if (pendingTooltip != null && !previewExpanded) {
             graphics.renderComponentTooltip(this.font, pendingTooltip, tooltipX, tooltipY);
         }
 
@@ -416,80 +479,92 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     }
 
     private void renderTabBar(GuiGraphics graphics, int mouseX, int mouseY) {
-        graphics.fill(0, 0, this.width, TAB_BAR_H, GuiColors.PANEL_BG);
-        graphics.fill(0, TAB_BAR_H - 1, this.width, TAB_BAR_H, GuiColors.BORDER_SEPARATOR);
-
-        int x = GRID_PADDING;
-
-        x = renderScopeTab(graphics, x, GridState.Scope.DISCOVER, "Discover", mouseX, mouseY);
-        x = renderScopeTab(graphics, x, GridState.Scope.MY_LIBRARY, "My Library", mouseX, mouseY);
-
-        graphics.fill(x, TAB_Y_OFFSET + 2, x + 1, TAB_Y_OFFSET + TAB_H - 2,
+        graphics.fill(0, 0, this.width, LibraryLayout.TAB_BAR_H, GuiColors.PANEL_BG);
+        graphics.fill(0, LibraryLayout.TAB_BAR_H - 1, this.width, LibraryLayout.TAB_BAR_H,
                 GuiColors.BORDER_SEPARATOR);
-        x += TAB_PAD_X + 1;
+        LibraryLayout.Box line = tabs.separator();
+        graphics.fill(line.x(), line.y(), line.right(), line.bottom(), GuiColors.BORDER_SEPARATOR);
 
         boolean inLibrary = !gridState.isDiscover();
-        bundleTabBounds.clear();
-
-        boolean allActive = inLibrary && gridState.getActiveBundleIndex() == -1;
-        int allText = allActive ? GuiColors.BUNDLE_TAB_ACTIVE : GuiColors.TEXT_SECONDARY;
-        String allLabel = "All";
-        int allW = this.font.width(allLabel) + TAB_PAD_INNER;
-        if (allActive) graphics.fill(x, TAB_Y_OFFSET, x + allW, TAB_Y_OFFSET + TAB_H, GuiColors.BUNDLE_TAB_ACTIVE_BG);
-        graphics.drawString(this.font, allLabel, x + TAB_PAD_X, TAB_Y_OFFSET + 3, allText, false);
-        if (isOver(mouseX, mouseY, x, TAB_Y_OFFSET, allW, TAB_H)) {
+        int active = gridState.getActiveBundleIndex();
+        renderTab(graphics, tabs.discover(), !inLibrary,
+                GuiColors.TILE_SELECTED_BG, GuiColors.SELECTED, mouseX, mouseY);
+        renderTab(graphics, tabs.library(), inLibrary,
+                GuiColors.TILE_SELECTED_BG, GuiColors.SELECTED, mouseX, mouseY);
+        renderBundleTab(graphics, tabs.all(), inLibrary && active == -1, mouseX, mouseY);
+        if (tabs.all().box().contains(mouseX, mouseY)) {
             scheduleTooltip(List.of(
                     Component.literal("All schematics"),
                     Component.literal("\u00a78Ctrl+Tab / Ctrl+Shift+Tab to cycle")
             ), mouseX, mouseY);
         }
-        bundleTabBounds.add(new int[] { x, allW });
-        x += allW + TAB_PAD_X;
 
-        List<GridState.BundleTabInfo> pinned = gridState.getPinnedBundles();
-        for (int i = 0; i < pinned.size(); i++) {
-            GridState.BundleTabInfo tab = pinned.get(i);
-            boolean active = inLibrary && gridState.getActiveBundleIndex() == i;
-            int textColor = active ? GuiColors.BUNDLE_TAB_ACTIVE : GuiColors.TEXT_SECONDARY;
-
-            String label = "[" + (i + 1) + "] " + truncate(tab.name(), TAB_NAME_MAX_LEN);
-            int tabW = this.font.width(label) + TAB_PAD_INNER;
-
-            if (x + tabW > this.width - GRID_PADDING) break;
-
-            if (active) graphics.fill(x, TAB_Y_OFFSET, x + tabW, TAB_Y_OFFSET + TAB_H, GuiColors.BUNDLE_TAB_ACTIVE_BG);
-            graphics.drawString(this.font, label, x + TAB_PAD_X, TAB_Y_OFFSET + 3, textColor, false);
-
-            if (isOver(mouseX, mouseY, x, TAB_Y_OFFSET, tabW, TAB_H)) {
-                scheduleTooltip(List.of(
-                        Component.literal(tab.name()),
-                        Component.literal("\u00a78Ctrl+" + (i + 1) + " to jump")
-                ), mouseX, mouseY);
+        List<GridState.BundleTabInfo> bundles = gridState.getPinnedBundles();
+        for (int i = 0; i < tabs.bundles().size(); i++) {
+            LibraryLayout.Flat tab = tabs.bundles().get(i);
+            renderBundleTab(graphics, tab, inLibrary && active == i, mouseX, mouseY);
+            if (tab.box().contains(mouseX, mouseY)) {
+                List<Component> lines = new ArrayList<>();
+                lines.add(Component.literal(bundles.get(i).name()));
+                if (i < NUMBERED_BUNDLES) {
+                    lines.add(Component.literal("\u00a78Ctrl+" + (i + 1) + " to jump"));
+                }
+                scheduleTooltip(lines, mouseX, mouseY);
             }
-
-            bundleTabBounds.add(new int[] { x, tabW });
-            x += tabW + TAB_PAD_X;
         }
-
-        int plusW = this.font.width(PLUS_LABEL) + TAB_PAD_INNER;
-        if (x + plusW <= this.width - GRID_PADDING) {
-            boolean plusHover = isOver(mouseX, mouseY, x, TAB_Y_OFFSET, plusW, TAB_H);
-            if (plusHover) {
-                graphics.fill(x, TAB_Y_OFFSET, x + plusW, TAB_Y_OFFSET + TAB_H,
-                        GuiColors.TILE_HOVER_BG);
-                scheduleTooltip(List.of(Component.literal("New bundle")), mouseX, mouseY);
-            }
-            graphics.drawString(this.font, PLUS_LABEL, x + TAB_PAD_X, TAB_Y_OFFSET + 3,
-                    plusHover ? GuiColors.SELECTED : GuiColors.TEXT_SECONDARY, false);
+        if (tabs.more() != null) {
+            renderBundleTab(graphics, tabs.more(),
+                    inLibrary && active >= tabs.bundles().size(), mouseX, mouseY);
         }
-        plusTabX = x;
-        plusTabW = plusW;
+        renderBundleTab(graphics, tabs.plus(), false, mouseX, mouseY);
+        if (tabs.plus().box().contains(mouseX, mouseY)) {
+            scheduleTooltip(List.of(Component.literal("New bundle")), mouseX, mouseY);
+        }
 
         if (actionFocus == ACTION_SCOPE) {
-            boolean onDiscover = focusedScope == GridState.Scope.DISCOVER;
-            drawBorder(graphics, onDiscover ? discoverTabX : libraryTabX, TAB_Y_OFFSET,
-                    onDiscover ? discoverTabW : libraryTabW, TAB_H, GuiColors.SELECTED);
+            drawBorder(graphics, (focusedScope == GridState.Scope.DISCOVER
+                    ? tabs.discover() : tabs.library()).box(), GuiColors.SELECTED);
+        } else if (actionFocus == ACTION_MORE_BUNDLES) {
+            drawBorder(graphics, tabs.more().box(), GuiColors.SELECTED);
         }
+    }
+
+    private void renderBundleTab(GuiGraphics graphics, LibraryLayout.Flat tab, boolean active,
+                                 int mouseX, int mouseY) {
+        renderTab(graphics, tab, active,
+                GuiColors.BUNDLE_TAB_ACTIVE_BG, GuiColors.BUNDLE_TAB_ACTIVE, mouseX, mouseY);
+    }
+
+    private void renderTab(GuiGraphics graphics, LibraryLayout.Flat tab, boolean active,
+                           int activeFill, int activeText, int mouseX, int mouseY) {
+        LibraryLayout.Box box = tab.box();
+        if (active || box.contains(mouseX, mouseY)) {
+            graphics.fill(box.x(), box.y(), box.right(), box.bottom(),
+                    active ? activeFill : GuiColors.TILE_HOVER_BG);
+        }
+        drawLine(graphics, tab.label(), active ? activeText : GuiColors.TEXT_SECONDARY);
+    }
+
+    private void openMoreBundles() {
+        int first = tabs.bundles().size();
+        int active = gridState.isDiscover() ? -1 : gridState.getActiveBundleIndex();
+        List<PopupMenu.Row> rows = new ArrayList<>();
+        List<GridState.BundleTabInfo> bundles = gridState.getPinnedBundles();
+        for (int i = first; i < bundles.size(); i++) {
+            int bundle = i;
+            rows.add(new PopupMenu.Row(bundles.get(i).name(),
+                    i == active ? GuiColors.BUNDLE_TAB_ACTIVE : GuiColors.TEXT_PRIMARY,
+                    () -> selectBundle(bundle)));
+        }
+        LibraryLayout.Box anchor = layout.bundleMenuAnchor(tabs.more());
+        moreBundles = new PopupMenu(anchor.x(), anchor.right(), anchor.y(), anchor.bottom(),
+                this.height, rows, Math.max(0, active - first));
+    }
+
+    private void closeMoreBundlesAndPick(int row) {
+        PopupMenu closing = moreBundles;
+        moreBundles = null;
+        if (row >= 0) closing.pick(row);
     }
 
     private void switchScope(GridState.Scope scope) {
@@ -509,57 +584,29 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     private void showScopeText() {
         if (searchField == null) return;
         searchField.setValue(gridState.getSearchText());
-        searchField.setHint(Component.literal(gridState.isDiscover()
-                ? Words.SEARCH_HINT
-                : "Type to filter..."));
-    }
-
-    private int renderScopeTab(GuiGraphics graphics, int x, GridState.Scope scope,
-                               String label, int mouseX, int mouseY) {
-        boolean active = gridState.getScope() == scope;
-        int w = this.font.width(label) + TAB_PAD_INNER;
-
-        if (active) {
-            graphics.fill(x, TAB_Y_OFFSET, x + w, TAB_Y_OFFSET + TAB_H,
-                    GuiColors.BUNDLE_TAB_ACTIVE_BG);
-        } else if (isOver(mouseX, mouseY, x, TAB_Y_OFFSET, w, TAB_H)) {
-            graphics.fill(x, TAB_Y_OFFSET, x + w, TAB_Y_OFFSET + TAB_H,
-                    GuiColors.TILE_HOVER_BG);
-        }
-        graphics.drawString(this.font, label, x + TAB_PAD_X, TAB_Y_OFFSET + 3,
-                active ? GuiColors.BUNDLE_TAB_ACTIVE : GuiColors.TEXT_SECONDARY, false);
-
-        if (scope == GridState.Scope.DISCOVER) {
-            discoverTabX = x;
-            discoverTabW = w;
-        } else {
-            libraryTabX = x;
-            libraryTabW = w;
-        }
-        return x + w + TAB_PAD_X;
     }
 
     private void renderGrid(GuiGraphics graphics, int mouseX, int mouseY) {
-        graphics.enableScissor(0, gridTop, this.width - SCROLLBAR_W, gridBottom);
+        graphics.enableScissor(0, grid.y(), scrollbar.x(), grid.bottom());
 
         List<GridState.DisplayEntry> displayList = gridState.getDisplayList();
         int scrollOffset = gridState.getScrollOffset();
 
         for (RowLayout.Row row : gridState.getLayout()
-                .visible(scrollOffset, scrollOffset + gridHeight)) {
-            int y = gridTop - scrollOffset + row.top();
+                .visible(scrollOffset, scrollOffset + grid.h())) {
+            int y = grid.y() - scrollOffset + row.top();
             if (displayList.get(row.firstEntry()) instanceof GridState.BundleHeaderEntry header) {
-                graphics.fill(GRID_PADDING, y + 2,
-                        this.width - GRID_PADDING - SCROLLBAR_W, y + 2 + TILE_NAME_H,
+                graphics.fill(grid.x(), y + 2, grid.right(), y + LibraryLayout.BUNDLE_HEADER_H - 2,
                         GuiColors.BUNDLE_HEADER_DIM);
-                graphics.drawString(this.font, header.name() + " (" + header.count() + ")",
-                        GRID_PADDING + TAB_PAD_X, y + 4, GuiColors.BUNDLE_HEADER, false);
+                graphics.drawString(this.font, truncateToWidth(
+                                header.name() + " (" + header.count() + ")", grid.w() - 8),
+                        grid.x() + 4, y + 4, GuiColors.BUNDLE_HEADER, false);
                 continue;
             }
             for (int i = 0; i < row.tiles(); i++) {
                 renderTile(graphics,
                         (GridState.SchematicTileEntry) displayList.get(row.firstEntry() + i),
-                        GRID_PADDING + i * (tileSize + TILE_GAP), y,
+                        tiles.left() + i * (tiles.cellWidth() + tiles.gap()), y,
                         row.firstTile() + i, mouseX, mouseY);
             }
         }
@@ -572,7 +619,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         } else if (!displayList.isEmpty() && gridState.isDiscover()
                 && DiscoverState.get().isLoading()) {
             graphics.drawCenteredString(this.font, "Loading more...",
-                    this.width / 2, gridBottom - 14, GuiColors.TEXT_DIM);
+                    this.width / 2, grid.bottom() - 14, GuiColors.TEXT_DIM);
         }
 
         graphics.disableScissor();
@@ -583,13 +630,13 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     private void renderFailure(GuiGraphics graphics, String failure, boolean centered,
                                int mouseX, int mouseY) {
         int top = centered
-                ? gridTop + (gridHeight - FAILURE_STRIP_H) / 2
-                : gridBottom - FAILURE_STRIP_H;
+                ? grid.y() + (grid.h() - FAILURE_STRIP_H) / 2
+                : grid.bottom() - FAILURE_STRIP_H;
         if (!centered) {
-            graphics.fill(0, top, this.width - SCROLLBAR_W, gridBottom, GuiColors.STATUS_BAR_BG);
+            graphics.fill(0, top, scrollbar.x(), grid.bottom(), GuiColors.STATUS_BAR_BG);
         }
         graphics.drawCenteredString(this.font,
-                truncateToWidth(failure, gridWidth), this.width / 2, top + 3, GuiColors.ERROR);
+                truncateToWidth(failure, grid.w()), this.width / 2, top + 3, GuiColors.ERROR);
         retryButton.setY(top + FAILURE_STRIP_H - RETRY_H - 1);
         retryButton.setFocused(actionFocus == ACTION_RETRY);
         retryButton.render(graphics, mouseX, mouseY, 0);
@@ -597,7 +644,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
 
     private void renderGridPlaceholder(GuiGraphics graphics) {
         int cx = this.width / 2;
-        int cy = gridTop + (gridBottom - gridTop) / 2;
+        int cy = grid.y() + grid.h() / 2;
 
         if (!ModConfig.hasApiKey()) {
             graphics.drawCenteredString(this.font, "Set your API key to get started",
@@ -611,8 +658,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
                 graphics.drawCenteredString(this.font, "Loading public schematics...",
                         cx, cy, GuiColors.TEXT_SECONDARY);
             } else if (!d.getQuery().isEmpty()) {
-                graphics.drawCenteredString(this.font,
-                        "No public schematics match \"" + d.getQuery() + "\"",
+                graphics.drawCenteredString(this.font, truncateToWidth(
+                                "No public schematics match \"" + d.getQuery() + "\"", grid.w()),
                         cx, cy - 6, GuiColors.TEXT_SECONDARY);
                 graphics.drawCenteredString(this.font, "Clear the box to browse popular builds",
                         cx, cy + 6, GuiColors.TEXT_DIM);
@@ -644,6 +691,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         SchematicEntry schematic = tile.schematic();
         boolean selected = schematicIdx == gridState.getSelectedIndex();
         boolean hovered = getTileIndexAt(mouseX, mouseY) == schematicIdx;
+        int tileSize = tiles.cellWidth();
+        int tileThumbH = LibraryLayout.pictureHeight(tileSize);
 
         int bg = selected ? GuiColors.TILE_SELECTED_BG
                 : (hovered ? GuiColors.TILE_HOVER_BG : GuiColors.TILE_BG);
@@ -651,7 +700,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
                 : (hovered ? GuiColors.TILE_HOVER_BORDER : GuiColors.TILE_BORDER);
 
         graphics.fill(x, y, x + tileSize, y + tileThumbH, bg);
-        drawBorder(graphics, x, y, tileSize, tileThumbH, border);
+        drawBorder(graphics, new LibraryLayout.Box(x, y, tileSize, tileThumbH), border);
 
         ResourceLocation tex = ThumbnailCache.get().getTexture(
                 schematic.id(), schematic.thumbnailUrl());
@@ -671,7 +720,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             }
         }
 
-        String name = schematic.title() != null ? schematic.title() : "Untitled";
+        String name = titleOf(schematic);
         LoadLimits tileLimits = getLoadLimits(targetDevice);
         boolean tileTooBig = schematic.hasBlockCount()
                 && tileLimits.exceedsHard(schematic.blockCount());
@@ -689,8 +738,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
 
         if (hovered) {
             List<Component> tooltip = new ArrayList<>();
-            tooltip.add(Component.literal(
-                    schematic.title() != null ? schematic.title() : "Untitled"));
+            tooltip.add(Component.literal(titleOf(schematic)));
             if (schematic.description() != null && !schematic.description().isEmpty()) {
                 tooltip.add(Component.literal(
                         "\u00a77" + truncate(schematic.description(), 50)));
@@ -726,398 +774,217 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     }
 
     private void renderScrollbar(GuiGraphics graphics, int mouseX, int mouseY) {
-        int sbX = this.width - SCROLLBAR_W - SCROLLBAR_MARGIN;
-        int sbHeight = gridBottom - gridTop;
-
-        graphics.fill(sbX, gridTop, sbX + SCROLLBAR_W, gridBottom, GuiColors.SCROLLBAR_TRACK);
+        graphics.fill(scrollbar.x(), scrollbar.y(), scrollbar.right(), scrollbar.bottom(),
+                GuiColors.SCROLLBAR_TRACK);
 
         int maxScroll = gridState.getMaxScroll();
         if (maxScroll <= 0) return;
 
         int thumbHeight = Math.max(SCROLLBAR_THUMB_MIN_H,
-                (int) ((float) gridHeight / (gridHeight + maxScroll) * sbHeight));
-        float scrollRatio = (float) gridState.getScrollOffset() / maxScroll;
-        int thumbY = gridTop + (int) (scrollRatio * (sbHeight - thumbHeight));
+                scrollbar.h() * grid.h() / (grid.h() + maxScroll));
+        int thumbY = scrollbar.y() + (scrollbar.h() - thumbHeight)
+                * gridState.getScrollOffset() / maxScroll;
+        LibraryLayout.Box thumb = new LibraryLayout.Box(
+                scrollbar.x(), thumbY, scrollbar.w(), thumbHeight);
+        graphics.fill(thumb.x(), thumb.y(), thumb.right(), thumb.bottom(),
+                thumb.contains(mouseX, mouseY)
+                        ? GuiColors.SCROLLBAR_THUMB_HOVER : GuiColors.SCROLLBAR_THUMB);
+    }
 
-        boolean thumbHovered = isOver(mouseX, mouseY, sbX, thumbY, SCROLLBAR_W, thumbHeight);
-        int thumbColor = thumbHovered
-                ? GuiColors.SCROLLBAR_THUMB_HOVER : GuiColors.SCROLLBAR_THUMB;
-        graphics.fill(sbX, thumbY, sbX + SCROLLBAR_W, thumbY + thumbHeight, thumbColor);
+    private void renderUpload(GuiGraphics graphics, int mouseX, int mouseY) {
+        boolean resumes = UploadScreen.DESK.holdsWork();
+        boolean enabled = resumes || uploadReady;
+        ButtonColors colors = enabled ? ButtonColors.UPLOAD : ButtonColors.DISABLED;
+        renderCard(graphics, uploadCard, colors, colors.text(), false, enabled,
+                List.of(uploadIcon()));
+        renderFocusRing(graphics, ACTION_UPLOAD, uploadCard.box());
+        if (!uploadCard.box().contains(mouseX, mouseY)) return;
+
+        UploadSource source = shownUploadSource();
+        List<Component> lines = new ArrayList<>();
+        if (!enabled) {
+            lines.add(Component.literal("Upload unavailable"));
+            lines.add(Component.literal("\u00a78" + (source == null
+                    ? "No upload source here" : source.emptyHint())));
+        } else if (source != null
+                && (resumes || !uploadCard.action().text().equals(uploadLabel()))) {
+            lines.add(Component.literal("From " + source.displayName()));
+        }
+        lines.add(Component.literal("\u00a78Shortcut: Ctrl+U"));
+        scheduleTooltip(lines, mouseX, mouseY);
     }
 
     private void renderBottomBar(GuiGraphics graphics, int mouseX, int mouseY) {
-        int barY = this.height - BOTTOM_BAR_H - STATUS_BAR_H;
-
-        graphics.fill(0, barY, this.width, this.height - STATUS_BAR_H, GuiColors.BOTTOM_BAR_BG);
+        int barY = layout.barTop();
+        graphics.fill(0, barY, this.width, this.height - LibraryLayout.STATUS_BAR_H,
+                GuiColors.BOTTOM_BAR_BG);
         graphics.fill(0, barY, this.width, barY + 1, GuiColors.BORDER_SEPARATOR);
 
         SchematicEntry selected = gridState.getSelectedSchematic();
-
-        int previewRight = PREVIEW_X + PREVIEW_W;
-        int previewTop = barY + 4;
-        int previewH = BOTTOM_BAR_H - 8;
-        graphics.fill(PREVIEW_X, previewTop, previewRight, previewTop + previewH, 0xFF0A0A0A);
-
-        if (selected != null) {
-            var renderer = SchematicPreviewRenderer.get();
-
-            if (renderer.isReady(selected.id())) {
-                graphics.flush();
-                renderer.renderAutoRotate(graphics, selected.id(), PREVIEW_X + 1, previewTop + 1,
-                        PREVIEW_W - 2, previewH - 2);
-            } else {
-                renderThumbnailPreview(graphics, selected, previewTop, previewH);
-            }
-
-            if (isOver(mouseX, mouseY, PREVIEW_X, previewTop, PREVIEW_W, previewH)) {
-                drawBorder(graphics, PREVIEW_X, previewTop, PREVIEW_W, previewH, GuiColors.SELECTED);
-                scheduleTooltip(List.of(Component.literal("Click to expand")), mouseX, mouseY);
-            }
-        } else {
-            graphics.drawCenteredString(this.font, "No selection",
-                    PREVIEW_X + PREVIEW_W / 2, barY + 34, GuiColors.TEXT_DIM);
+        if (bar == null || selected == null) {
+            drawLine(graphics, layout.barMessage(Words.SELECT_FIRST), GuiColors.TILE_NAME);
+            return;
         }
 
-        if (selected != null) {
-            String title = selected.title() != null ? selected.title() : "Untitled";
-            graphics.drawString(this.font, title, INFO_X, barY + 6,
-                    GuiColors.SELECTED, false);
+        if (bar.preview() != null) renderPreview(graphics, selected, bar.preview(), mouseX, mouseY);
+        drawLine(graphics, bar.title(), GuiColors.SELECTED);
+        if (bar.details() != null) drawLine(graphics, bar.details(), detailsColor(selected));
 
-            String subtitle;
-            if (gridState.isDiscover()) {
-                subtitle = selected.ownerName() != null
-                        ? "by " + selected.ownerName() : "public";
-            } else {
-                String bundleId = gridState.getSelectedBundleId();
-                String bundleName = bundleId != null ? findBundleName(bundleId) : "Unbundled";
-                subtitle = bundleName != null ? bundleName : "";
-            }
-            graphics.drawString(this.font, "\u00a77" + subtitle,
-                    INFO_X, barY + 18, GuiColors.TEXT_SECONDARY, false);
+        renderLoad(graphics, selected, mouseX, mouseY);
 
-            String meta = selected.downloadCount() > 0
-                    ? selected.downloadCount() + " downloads"
-                    : "";
-            if (selected.hasBlockCount()) {
-                if (!meta.isEmpty()) meta += "  ";
-                meta += formatCount(selected.blockCount()) + " blocks";
-            }
-            if (selected.hasDimensions()) {
-                if (!meta.isEmpty()) meta += "  ";
-                meta += selected.dimensionsLabel();
-            }
-            if (!meta.isEmpty()) {
-                LoadLimits limits = getLoadLimits(targetDevice);
-                int metaColor = GuiColors.TEXT_DIM;
-                if (selected.hasBlockCount()) {
-                    if (limits.exceedsHard(selected.blockCount())) {
-                        metaColor = GuiColors.ERROR;
-                    } else if (limits.exceedsSoft(selected.blockCount())) {
-                        metaColor = GuiColors.WARNING;
-                    }
-                }
-                graphics.drawString(this.font, meta,
-                        INFO_X, barY + 28, metaColor, false);
-            }
-        }
-
-        String loadRefusal = visibleLoadRefusal(selected);
-        boolean loadEnabled = loadRefusal == null && !loader.isRunning();
-        int loadBg = loadEnabled ? GuiColors.BTN_PRIMARY_BG : GuiColors.BTN_BG;
-        int loadBorder = loadEnabled ? GuiColors.BTN_PRIMARY_BORDER : GuiColors.BORDER_DARK;
-        int loadTextColor = loadEnabled ? GuiColors.BTN_PRIMARY_TEXT : GuiColors.TEXT_DISABLED;
-        String loadLabel = targetDevice.getLoadButtonText();
-
-        graphics.fill(INFO_X, btnY, INFO_X + LOAD_BTN_W, btnY + ACTION_BTN_H, loadBg);
-        drawBorder(graphics, INFO_X, btnY, LOAD_BTN_W, ACTION_BTN_H, loadBorder);
-        graphics.drawCenteredString(this.font, loadLabel,
-                INFO_X + LOAD_BTN_W / 2, btnY + 4, loadTextColor);
-
-        if (isOver(mouseX, mouseY, INFO_X, btnY, LOAD_BTN_W, ACTION_BTN_H)) {
-            if (loadRefusal == null) {
-                scheduleTooltip(List.of(
-                        Component.literal(targetDevice.getLoadButtonText()),
-                        Component.literal("\u00a77" + targetDevice.getDestinationHint()),
-                        Component.literal("\u00a78Enter to load"),
-                        Component.literal("\u00a78Mode: " + targetDevice.getModeLabel())
-                ), mouseX, mouseY);
-            } else {
-                scheduleTooltip(wrapTooltip(loadRefusal), mouseX, mouseY);
-            }
-        }
-
-        int uploadBtnX = INFO_X + LOAD_BTN_W + BTN_GAP;
-        UploadSource uploadSource = journey.uploadSource();
-        boolean resumes = UploadScreen.DESK.holdsWork();
-        boolean uploadEnabled = resumes || uploadReady;
-        int uploadBtnW = uploadBtnW();
-        int uploadBg = uploadEnabled ? GuiColors.BTN_UPLOAD_BG : GuiColors.BTN_BG;
-        int uploadBorder = uploadEnabled ? GuiColors.BTN_UPLOAD_BORDER : GuiColors.BORDER_DARK;
-        int uploadText = uploadEnabled ? GuiColors.BTN_UPLOAD_TEXT : GuiColors.TEXT_DISABLED;
-        graphics.fill(uploadBtnX, btnY, uploadBtnX + uploadBtnW,
-                btnY + ACTION_BTN_H, uploadBg);
-        drawBorder(graphics, uploadBtnX, btnY, uploadBtnW,
-                ACTION_BTN_H, uploadBorder);
-        graphics.drawCenteredString(this.font, resumes ? Words.RESUME_UPLOAD : "Upload",
-                uploadBtnX + uploadBtnW / 2, btnY + 4, uploadText);
-
-        if (!resumes && isOver(mouseX, mouseY, uploadBtnX, btnY, uploadBtnW, ACTION_BTN_H)) {
-            String sourceLine = uploadSource == null
-                    ? "No upload source here"
-                    : (uploadEnabled ? "From " + uploadSource.displayName()
-                    : uploadSource.emptyHint());
-            scheduleTooltip(List.of(
-                    Component.literal(uploadEnabled ? "Upload build" : "Upload unavailable"),
-                    Component.literal("\u00a78" + sourceLine),
-                    Component.literal("\u00a78Shortcut: Ctrl+U")
-            ), mouseX, mouseY);
-        }
-
-        int camBtnX = uploadBtnX + uploadBtnW() + BTN_GAP;
-        int camBtnW = cameraBtnW();
-        boolean cameraLabelFits = camBtnW > ACTION_BTN_W;
-        graphics.fill(camBtnX, btnY, camBtnX + camBtnW,
-                btnY + ACTION_BTN_H, GuiColors.BTN_CAMERA_BG);
-        drawBorder(graphics, camBtnX, btnY, camBtnW,
-                ACTION_BTN_H, GuiColors.BTN_CAMERA_BORDER);
-        graphics.drawCenteredString(this.font, cameraLabelFits ? cameraWords() : "[C]amera",
-                camBtnX + camBtnW / 2, btnY + 4, GuiColors.BTN_CAMERA_TEXT);
-
-        if (isOver(mouseX, mouseY, camBtnX, btnY, camBtnW, ACTION_BTN_H)) {
-            Component shortcut = Component.literal("\u00a78" + Words.CAMERA_SHORTCUT);
-            scheduleTooltip(cameraLabelFits ? List.of(shortcut)
-                    : List.of(Component.literal(cameraWords()), shortcut), mouseX, mouseY);
-        }
-
-        int palBtnX = camBtnX + camBtnW + BTN_GAP;
-        boolean palEnabled = selected != null;
-        int palBg = palEnabled ? 0xFF1A1A2A : GuiColors.BTN_BG;
-        int palBorder = palEnabled ? 0xFF3A3A5A : GuiColors.BORDER_DARK;
-        int palText = palEnabled ? 0xFFAAAAFF : GuiColors.TEXT_DISABLED;
-        graphics.fill(palBtnX, btnY, palBtnX + ACTION_BTN_W,
-                btnY + ACTION_BTN_H, palBg);
-        drawBorder(graphics, palBtnX, btnY, ACTION_BTN_W,
-                ACTION_BTN_H, palBorder);
-        graphics.drawCenteredString(this.font, "Palette",
-                palBtnX + ACTION_BTN_W / 2, btnY + 4, palText);
-
-        if (isOver(mouseX, mouseY, palBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
+        renderFlat(graphics, bar.palette(), ACTION_PALETTE);
+        if (bar.palette().box().contains(mouseX, mouseY)) {
             scheduleTooltip(List.of(
                     Component.literal("Change block palette"),
                     Component.literal("\u00a78Swap blocks before loading"),
                     Component.literal("\u00a78Shortcut: Ctrl+P")
             ), mouseX, mouseY);
         }
-
-        if (actionFocus >= ACTION_LOAD && actionFocus <= ACTION_PALETTE) {
-            int ringX = switch (actionFocus) {
-                case ACTION_LOAD -> INFO_X;
-                case ACTION_UPLOAD -> uploadBtnX;
-                case ACTION_CAMERA -> camBtnX;
-                default -> palBtnX;
-            };
-            int ringW = switch (actionFocus) {
-                case ACTION_LOAD -> LOAD_BTN_W;
-                case ACTION_UPLOAD -> uploadBtnW;
-                case ACTION_CAMERA -> camBtnW;
-                default -> ACTION_BTN_W;
-            };
-            drawBorder(graphics, ringX - 1, btnY - 1, ringW + 2, ACTION_BTN_H + 2,
-                    GuiColors.SELECTED);
-        }
-
-        renderTargetPanel(graphics, barY, mouseX, mouseY);
-    }
-
-    private void renderTargetPanel(GuiGraphics graphics, int barY, int mouseX, int mouseY) {
-        int panelX = this.width - TARGET_INFO_MARGIN;
-        boolean available = targetDevice.isAvailable();
-        boolean blocked = targetDevice.isBlocked();
-        UploadSource source = journey.uploadSource();
-        boolean sourceReady = uploadReady;
-
-        TargetCatalog.Entry entry = available || blocked
-                ? TargetCatalog.get(targetDevice.getType()) : null;
-        boolean hasReceiver = available && entry.hasReceiver();
-        ItemStack receiverStack = hasReceiver ? entry.receiverStack() : ItemStack.EMPTY;
-        boolean receiverReady = !receiverStack.isEmpty() && loadBlocker == null;
-
-        int iconsWidth = hasReceiver
-                ? TARGET_ICON_SIZE * 2 + TARGET_SLOT_GAP
-                : TARGET_ICON_SIZE;
-        int textWidth = TARGET_INFO_MARGIN - GRID_PADDING - iconsWidth - 4;
-        int receiverX = this.width - TARGET_ICON_SIZE - GRID_PADDING;
-        int deviceX = hasReceiver
-                ? receiverX - TARGET_ICON_SIZE - TARGET_SLOT_GAP
-                : receiverX;
-        float phase = (System.currentTimeMillis() % 2000L) / 2000f;
-
-        graphics.drawString(this.font, "Download to:", panelX, barY + 4,
-                GuiColors.TEXT_DIM, false);
-        if (available) {
-            int color = targetDevice.getMode() == TargetDevice.Mode.SERVER
-                    ? GuiColors.TARGET_SERVER : GuiColors.TARGET_CLIENT;
-            graphics.drawString(this.font,
-                    truncateToWidth(targetDevice.getDisplayName(), textWidth),
-                    panelX, barY + 16, color, false);
-            String detail = hasReceiver
-                    ? (receiverReady ? "into " + receiverStack.getHoverName().getString()
-                    : receiverStack.isEmpty() ? entry.receiver().emptyHint() : Words.UNAVAILABLE)
-                    : targetDevice.getModeLabel();
-            graphics.drawString(this.font, "\u00a78" + truncateToWidth(detail, textWidth),
-                    panelX, barY + 28,
-                    hasReceiver && !receiverReady ? GuiColors.WARNING : GuiColors.TEXT_DIM,
-                    false);
-        } else if (blocked) {
-            graphics.drawString(this.font,
-                    truncateToWidth(targetDevice.getDisplayName(), textWidth),
-                    panelX, barY + 16, GuiColors.WARNING, false);
-            graphics.drawString(this.font, Words.UNAVAILABLE,
-                    panelX, barY + 28, GuiColors.WARNING, false);
-        } else {
-            graphics.drawString(this.font, "None", panelX, barY + 16,
-                    GuiColors.TARGET_NONE, false);
-            graphics.drawString(this.font, "\u00a78Browse only", panelX, barY + 28,
-                    GuiColors.TEXT_DIM, false);
-        }
-
-        int targetY = barY + 18;
-        ItemStack targetIcon = entry != null ? entry.icon() : ItemStack.EMPTY;
-        if (!targetIcon.isEmpty()) {
-            drawTargetIcon(graphics, targetIcon, deviceX, targetY, phase,
-                    blocked ? 0x20FFAA33 : 0x2055FF55);
-        } else {
-            drawEmptyTargetSlot(graphics, deviceX, targetY, "?");
-        }
-        if (hasReceiver) {
-            boolean receiverEmpty = receiverStack.isEmpty();
-            int lineY = targetY + TARGET_ICON_SIZE / 2;
-            graphics.fill(deviceX + TARGET_ICON_SIZE + 1, lineY,
-                    receiverX - 1, lineY + 1,
-                    receiverReady ? GuiColors.SUCCESS : GuiColors.BORDER_DARK);
-            if (!receiverEmpty) {
-                drawTargetIcon(graphics, receiverStack, receiverX, targetY,
-                        phase - 0.12f, receiverReady ? 0x2055FF55 : 0x20FFAA33);
-            } else {
-                drawEmptyTargetSlot(graphics, receiverX, targetY, "+");
+        if (bar.addScreenshots() != null) {
+            renderFlat(graphics, bar.addScreenshots(), ACTION_ADD_SCREENSHOTS);
+            if (bar.addScreenshots().box().contains(mouseX, mouseY)) {
+                scheduleTooltip(List.of(Component.literal("\u00a78" + Words.CAMERA_SHORTCUT)),
+                        mouseX, mouseY);
             }
         }
+    }
 
-        graphics.drawString(this.font, "Upload from:", panelX, barY + 44,
-                GuiColors.TEXT_DIM, false);
-        String sourceName = source != null ? source.displayName() : "None";
-        int sourceColor = sourceReady ? GuiColors.SUCCESS
-                : (source != null ? GuiColors.WARNING : GuiColors.TARGET_NONE);
-        graphics.drawString(this.font, truncateToWidth(sourceName, textWidth),
-                panelX, barY + 56, sourceColor, false);
+    private void renderPreview(GuiGraphics graphics, SchematicEntry selected,
+                               LibraryLayout.Box preview, int mouseX, int mouseY) {
+        graphics.fill(preview.x(), preview.y(), preview.right(), preview.bottom(), 0xFF0A0A0A);
+        if (!canExpandPreview()) {
+            renderThumbnailPreview(graphics, selected, preview);
+            return;
+        }
+        graphics.flush();
+        SchematicPreviewRenderer.get().renderAutoRotate(graphics, selected.id(),
+                preview.x() + 1, preview.y() + 1, preview.w() - 2, preview.h() - 2);
+        if (preview.contains(mouseX, mouseY)) {
+            drawBorder(graphics, preview, GuiColors.SELECTED);
+            scheduleTooltip(List.of(Component.literal("Click to expand")), mouseX, mouseY);
+        }
+    }
 
-        ItemStack sourceIcon = source != null ? source.icon() : ItemStack.EMPTY;
-        int sourceY = barY + 50;
-        if (!sourceIcon.isEmpty()) {
-            drawTargetIcon(graphics, sourceIcon, receiverX, sourceY,
-                    phase - 0.2f, sourceReady ? 0x2055FF55 : 0x20FFAA33);
+    private int detailsColor(SchematicEntry selected) {
+        LoadLimits limits = getLoadLimits(targetDevice);
+        if (limits.exceedsHard(selected.blockCount())) return GuiColors.ERROR;
+        return limits.exceedsSoft(selected.blockCount()) ? GuiColors.WARNING : GuiColors.TILE_NAME;
+    }
+
+    private void renderLoad(GuiGraphics graphics, SchematicEntry selected, int mouseX, int mouseY) {
+        String refusal = visibleLoadRefusal(selected);
+        boolean enabled = refusal == null && !loader.isRunning();
+        boolean warns = loadBlocker != null && targetEntry() != null;
+        renderCard(graphics, bar.load(), enabled ? ButtonColors.PRIMARY : ButtonColors.DISABLED,
+                warns ? GuiColors.WARNING : enabled ? GuiColors.TEXT_PRIMARY : GuiColors.TILE_NAME,
+                true, enabled, loadIcons());
+        renderFocusRing(graphics, ACTION_LOAD, bar.load().box());
+        if (!bar.load().box().contains(mouseX, mouseY)) return;
+
+        if (refusal == null) {
+            scheduleTooltip(List.of(
+                    Component.literal(targetDevice.getLoadButtonText()),
+                    Component.literal("\u00a77" + targetDevice.getDestinationHint()),
+                    Component.literal("\u00a78Enter to load"),
+                    Component.literal("\u00a78Mode: " + targetDevice.getModeLabel())
+            ), mouseX, mouseY);
         } else {
-            drawEmptyTargetSlot(graphics, receiverX, sourceY,
-                    source != null ? "!" : "-");
-        }
-
-        if (isOver(mouseX, mouseY, panelX, barY + 2,
-                TARGET_INFO_MARGIN, BOTTOM_BAR_H - 4)) {
-            scheduleTooltip(buildCompatibilityTooltip(), mouseX, mouseY);
-        }
-    }
-
-    private void drawTargetIcon(GuiGraphics graphics, ItemStack stack,
-                                int x, int y, float phase, int haloColor) {
-        int bob = (int) Math.round(Math.sin(phase * Math.PI * 2) * 2.0);
-        graphics.fill(x - 2, y - 2 + bob,
-                x + TARGET_ICON_SIZE + 2, y + TARGET_ICON_SIZE + 2 + bob,
-                haloColor);
-        graphics.renderItem(stack, x, y + bob);
-    }
-
-    private void drawEmptyTargetSlot(GuiGraphics graphics, int x, int y, String glyph) {
-        graphics.fill(x, y, x + TARGET_ICON_SIZE, y + TARGET_ICON_SIZE, 0x30FFFFFF);
-        drawBorder(graphics, x, y, TARGET_ICON_SIZE, TARGET_ICON_SIZE,
-                GuiColors.BORDER_DARK);
-        graphics.drawCenteredString(this.font, glyph,
-                x + TARGET_ICON_SIZE / 2, y + 4, GuiColors.TEXT_DIM);
-    }
-
-    private List<Component> buildCompatibilityTooltip() {
-        List<Component> lines = new ArrayList<>();
-        if (targetDevice.isBlocked()) {
-            lines.addAll(wrapTooltip(targetDevice.loadBlocker()));
-            if (targetDevice.helpUrl() != null) {
+            List<Component> lines = wrapTooltip(refusal);
+            if (setupHelpUrl() != null) {
                 lines.add(Component.literal("\u00a7b" + Words.SETUP_HELP));
             }
-            lines.add(Component.literal(""));
+            scheduleTooltip(lines, mouseX, mouseY);
         }
-        lines.add(Component.literal("Loads into"));
-
-        if (TargetCatalog.isEmpty()) {
-            lines.add(Component.literal("\u00a77No editor integrations active"));
-            return lines;
-        }
-
-        for (TargetCatalog.Entry entry : TargetCatalog.all()) {
-            if (targetDevice.isBlocked() && targetDevice.getType().equals(entry.type())) continue;
-            boolean isCurrent = targetDevice.isAvailable()
-                    && targetDevice.getType().equals(entry.type());
-            if (isCurrent) {
-                lines.add(Component.literal("\u00a7a\u2022 " + entry.label()
-                        + " \u00a78(active)"));
-                if (entry.hasReceiver()) {
-                    ItemStack stack = entry.receiverStack();
-                    lines.add(stack.isEmpty()
-                            ? Component.literal("\u00a7e    " + entry.receiver().label()
-                                    + " slot: " + entry.receiver().emptyHint())
-                            : Component.literal("\u00a77    " + entry.receiver().label()
-                                    + " slot: " + stack.getHoverName().getString()));
-                }
-            } else if (entry.isInstalled()) {
-                lines.add(Component.literal("\u00a7f\u2022 " + entry.label()));
-                lines.add(Component.literal("\u00a78    " + entry.howToUse()));
-            } else {
-                lines.add(Component.literal("\u00a78\u2022 " + entry.label()
-                        + " (not installed)"));
-            }
-        }
-
-        UploadSource source = journey.uploadSource();
-        lines.add(Component.literal(""));
-        lines.add(Component.literal("Uploads from"));
-        if (source == null) {
-            lines.add(Component.literal("\u00a78No source in this context"));
-        } else if (uploadReady) {
-            lines.add(Component.literal("\u00a7a\u2022 " + source.displayName()));
-        } else {
-            lines.add(Component.literal("\u00a7e" + source.displayName()));
-            lines.add(Component.literal("\u00a78    " + source.emptyHint()));
-        }
-        return lines;
     }
 
-    private void renderStatusBar(GuiGraphics graphics) {
-        int y = this.height - STATUS_BAR_H;
+    private void renderFlat(GuiGraphics graphics, LibraryLayout.Flat button, int action) {
+        renderButton(graphics, button.box(), ButtonColors.PLAIN);
+        drawLine(graphics, button.label(), ButtonColors.PLAIN.text());
+        renderFocusRing(graphics, action, button.box());
+    }
+
+    private void renderFocusRing(GuiGraphics graphics, int action, LibraryLayout.Box box) {
+        if (actionFocus != action) return;
+        graphics.renderOutline(box.x() - 1, box.y() - 1, box.w() + 2, box.h() + 2,
+                GuiColors.SELECTED);
+    }
+
+    private record ButtonColors(int fill, int border, int text) {
+        static final ButtonColors PRIMARY = new ButtonColors(GuiColors.BTN_PRIMARY_BG,
+                GuiColors.BTN_PRIMARY_BORDER, GuiColors.BTN_PRIMARY_TEXT);
+        static final ButtonColors UPLOAD = new ButtonColors(GuiColors.BTN_UPLOAD_BG,
+                GuiColors.BTN_UPLOAD_BORDER, GuiColors.BTN_UPLOAD_TEXT);
+        static final ButtonColors PLAIN = new ButtonColors(GuiColors.BTN_BG,
+                GuiColors.BTN_BORDER, GuiColors.BTN_TEXT);
+        static final ButtonColors DISABLED = new ButtonColors(GuiColors.BTN_DISABLED_BG,
+                GuiColors.BTN_DISABLED_BORDER, GuiColors.BTN_DISABLED_TEXT);
+    }
+
+    private static void renderButton(GuiGraphics graphics, LibraryLayout.Box box,
+                                     ButtonColors colors) {
+        graphics.fill(box.x(), box.y(), box.right(), box.bottom(), colors.fill());
+        drawBorder(graphics, box, colors.border());
+    }
+
+    private void renderCard(GuiGraphics graphics, LibraryLayout.Card card, ButtonColors colors,
+                            int detailColor, boolean pointsDown, boolean enabled,
+                            List<ItemStack> stacks) {
+        renderButton(graphics, card.box(), colors);
+        renderArrow(graphics, card.arrowX(), card.arrowY(), pointsDown, colors.text());
+        for (int i = 0; i < card.icons().size(); i++) {
+            LibraryLayout.Box icon = card.icons().get(i);
+            if (i > 0) {
+                graphics.fill(icon.x() - 4, icon.y() + 7, icon.x() - 1, icon.y() + 9,
+                        enabled ? GuiColors.SUCCESS : GuiColors.LINK_OFF);
+            }
+            renderSlot(graphics, icon, stacks.get(i), enabled);
+        }
+        drawLine(graphics, card.action(), colors.text());
+        if (card.detail() != null) drawLine(graphics, card.detail(), detailColor);
+    }
+
+    private void renderSlot(GuiGraphics graphics, LibraryLayout.Box slot, ItemStack stack,
+                            boolean enabled) {
+        if (!stack.isEmpty()) {
+            if (enabled) {
+                graphics.fill(slot.x() - 1, slot.y() - 1, slot.right() + 1, slot.bottom() + 1,
+                        GuiColors.SLOT_READY);
+            }
+            if (!previewExpanded) graphics.renderItem(stack, slot.x(), slot.y());
+            return;
+        }
+        boolean hasTarget = targetEntry() != null;
+        graphics.fill(slot.x(), slot.y(), slot.right(), slot.bottom(), GuiColors.SLOT_EMPTY);
+        drawBorder(graphics, slot, GuiColors.SLOT_BORDER);
+        String glyph = hasTarget ? "+" : "-";
+        graphics.drawString(this.font, glyph,
+                slot.x() + slot.w() / 2 - this.font.width(glyph) / 2, slot.y() + 4,
+                hasTarget ? GuiColors.WARNING : GuiColors.TEXT_DIM, false);
+    }
+
+    private static void renderArrow(GuiGraphics graphics, int x, int y, boolean pointsDown,
+                                    int color) {
+        graphics.fill(x + 2, y, x + 4, y + 9, color);
+        for (int row = 0; row < 3; row++) {
+            int rowY = pointsDown ? y + 9 - row : y - 1 + row;
+            graphics.fill(x + 2 - row, rowY, x + 4 + row, rowY + 1, color);
+        }
+    }
+
+    private void renderStatusBar(GuiGraphics graphics, int mouseX, int mouseY) {
+        int y = this.height - LibraryLayout.STATUS_BAR_H;
         graphics.fill(0, y, this.width, this.height, GuiColors.STATUS_BAR_BG);
         graphics.fill(0, y, this.width, y + 1, GuiColors.BORDER_SEPARATOR);
 
-        int count = gridState.getSchematicCount();
-        String countText = count + " schematic" + (count != 1 ? "s" : "");
-        graphics.drawString(this.font, countText, GRID_PADDING, y + 3,
-                GuiColors.TEXT_DIM, false);
-
         String status = gridState.getStatusText();
-        if (!status.isEmpty()) {
-            graphics.drawCenteredString(this.font, status,
-                    this.width / 2, y + 3, gridState.getStatusColor());
+        if (statusBar.count() != null) drawLine(graphics, statusBar.count(), GuiColors.TEXT_DIM);
+        if (statusBar.message() != null) {
+            drawLine(graphics, statusBar.message(),
+                    status.isEmpty() ? GuiColors.TEXT_DIM : gridState.getStatusColor());
+            if (mouseY >= y && !status.isEmpty() && !statusBar.message().text().equals(status)) {
+                scheduleTooltip(wrapTooltip(status), mouseX, mouseY);
+            }
         }
-
-        String hints = "Type: filter | Arrows: navigate | Enter: load | Esc: back";
-        int hintsW = this.font.width(hints);
-        graphics.drawString(this.font, hints,
-                this.width - hintsW - GRID_PADDING, y + 3, GuiColors.TEXT_DIM, false);
     }
 
     @Override
@@ -1127,6 +994,10 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         if (heldKeys.ignoresPress(keyCode)) return true;
         boolean gridWasOutdated = syncGrid();
 
+        if (moreBundles != null) {
+            handleMoreBundlesKey(keyCode);
+            return true;
+        }
         if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
             if (previewExpanded) {
                 closePreview();
@@ -1166,7 +1037,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             return true;
         }
         if (ctrl && keyCode == GLFW.GLFW_KEY_K) {
-            if (!gridWasOutdated) enterCameraMode();
+            if (!gridWasOutdated) addScreenshots();
             return true;
         }
         if (ctrl && keyCode == GLFW.GLFW_KEY_P) {
@@ -1183,6 +1054,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
                 && (keyCode == GLFW.GLFW_KEY_LEFT || keyCode == GLFW.GLFW_KEY_RIGHT)) {
             focusedScope = keyCode == GLFW.GLFW_KEY_LEFT
                     ? GridState.Scope.DISCOVER : GridState.Scope.MY_LIBRARY;
+            narrateFocus();
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_LEFT) {
@@ -1226,7 +1098,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
 
     @Override
     public boolean charTyped(char codePoint, int modifiers) {
-        if (heldKeys.ignoresText() || previewExpanded) return true;
+        if (heldKeys.ignoresText() || previewExpanded || moreBundles != null) return true;
 
         if (searchField != null) {
             return searchField.charTyped(codePoint, modifiers);
@@ -1238,6 +1110,17 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
         heldKeys.release(keyCode);
         return super.keyReleased(keyCode, scanCode, modifiers);
+    }
+
+    private void handleMoreBundlesKey(int keyCode) {
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+            moreBundles = null;
+        } else if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+            closeMoreBundlesAndPick(moreBundles.highlighted());
+        } else {
+            moreBundles.moveHighlight(keyCode);
+            narrate(Component.literal(moreBundles.highlightedLabel()));
+        }
     }
 
     private void activate() {
@@ -1270,9 +1153,31 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     private void narrateSelection() {
         SchematicEntry selected = gridState.getSelectedSchematic();
         if (selected == null) return;
-        Minecraft.getInstance().getNarrator().sayNow(Words.selectedBuild(
-                selected.title() != null ? selected.title() : "Untitled",
-                gridState.getSelectedIndex() + 1, gridState.getSchematicCount()));
+        narrate(Component.literal(Words.selectedBuild(titleOf(selected),
+                gridState.getSelectedIndex() + 1, gridState.getSchematicCount())));
+    }
+
+    private void narrateFocus() {
+        narrate(switch (actionFocus) {
+            case ACTION_UPLOAD -> buttonNarration(uploadLabel());
+            case ACTION_RETRY -> buttonNarration(Words.RETRY);
+            case ACTION_LOAD -> buttonNarration(
+                    targetDevice.getLoadButtonText() + ", " + loadDetail());
+            case ACTION_PALETTE -> buttonNarration("Palette");
+            case ACTION_ADD_SCREENSHOTS -> buttonNarration(Words.ADD_SCREENSHOTS);
+            case ACTION_SCOPE -> Component.translatable("gui.narrate.tab",
+                    focusedScope == GridState.Scope.DISCOVER ? "Discover" : "My Library");
+            case ACTION_MORE_BUNDLES -> buttonNarration(Words.MORE_BUNDLES);
+            default -> Component.literal(searchHint());
+        });
+    }
+
+    private static Component buttonNarration(String label) {
+        return Component.translatable("gui.narrate.button", label);
+    }
+
+    private static void narrate(Component message) {
+        Minecraft.getInstance().getNarrator().sayNow(message);
     }
 
     private void afterGridMove() {
@@ -1284,16 +1189,25 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     private void cycleActionFocus(int direction) {
         actionFocus = FocusRing.next(actionFocus, direction, ACTION_COUNT, this::isActionEnabled);
         focusedScope = gridState.getScope();
+        narrateFocus();
     }
 
     private boolean isActionEnabled(int action) {
-        SchematicEntry selected = gridState.getSelectedSchematic();
-        boolean hasSelection = selected != null;
-        return switch (action) {
-            case ACTION_LOAD -> !loader.isRunning() && visibleLoadRefusal(selected) == null;
+        return isActionShown(action) && switch (action) {
+            case ACTION_LOAD -> !loader.isRunning()
+                    && visibleLoadRefusal(gridState.getSelectedSchematic()) == null;
             case ACTION_UPLOAD -> uploadReady || UploadScreen.DESK.holdsWork();
-            case ACTION_CAMERA, ACTION_PALETTE -> hasSelection;
+            default -> true;
+        };
+    }
+
+    private boolean isActionShown(int action) {
+        SchematicEntry selected = gridState.getSelectedSchematic();
+        return switch (action) {
+            case ACTION_LOAD, ACTION_PALETTE -> selected != null;
+            case ACTION_ADD_SCREENSHOTS -> isOwn(selected);
             case ACTION_RETRY -> visibleFailure() != null;
+            case ACTION_MORE_BUNDLES -> tabs.more() != null;
             default -> true;
         };
     }
@@ -1302,7 +1216,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         switch (actionFocus) {
             case ACTION_LOAD -> loadSelectedSchematic();
             case ACTION_UPLOAD -> openUploadScreen();
-            case ACTION_CAMERA -> enterCameraMode();
+            case ACTION_ADD_SCREENSHOTS -> addScreenshots();
+            case ACTION_MORE_BUNDLES -> openMoreBundles();
             case ACTION_PALETTE -> openPaletteScreen();
             case ACTION_RETRY -> {
                 retryVisibleFailure();
@@ -1329,9 +1244,17 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             return true;
         }
         if (syncGrid()) return true;
+        if (moreBundles != null) {
+            closeMoreBundlesAndPick(moreBundles.rowAt(mouseX, mouseY));
+            return true;
+        }
 
-        if (mouseY < TAB_BAR_H) {
-            handleTabBarClick(mouseX, mouseY, button);
+        if (mouseY < LibraryLayout.TAB_BAR_H) {
+            handleTabBarClick(mouseX, mouseY);
+            return true;
+        }
+        if (uploadCard.box().contains(mouseX, mouseY)) {
+            openUploadScreen();
             return true;
         }
 
@@ -1339,8 +1262,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             return true;
         }
 
-        if (mouseY >= gridTop && mouseY < gridBottom
-                && mouseX < this.width - SCROLLBAR_W) {
+        if (mouseY >= grid.y() && mouseY < grid.bottom()) {
             int tileIdx = getTileIndexAt(mouseX, mouseY);
             if (tileIdx >= 0 && button == 0) {
                 actionFocus = ACTION_NONE;
@@ -1353,8 +1275,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             }
         }
 
-        if (mouseY >= this.height - BOTTOM_BAR_H - STATUS_BAR_H) {
-            handleBottomBarClick(mouseX, mouseY, button);
+        if (mouseY >= layout.barTop()) {
+            handleBottomBarClick(mouseX, mouseY);
             return true;
         }
 
@@ -1368,13 +1290,23 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             SchematicPreviewRenderer.get().zoom((float) scrollY);
             return true;
         }
-        if (mouseY >= gridTop && mouseY < gridBottom) {
-            int scrollAmount = (int) (-scrollY * (tileTotalH + TILE_GAP));
+        if (moreBundles != null) {
+            moreBundles.scroll(-(int) Math.signum(scrollY));
+            moreBundles.hover(mouseX, mouseY);
+            return true;
+        }
+        if (mouseY >= grid.y() && mouseY < grid.bottom()) {
+            int scrollAmount = (int) (-scrollY * (tiles.cellHeight() + tiles.gap()));
             gridState.scroll(scrollAmount);
             maybeLoadMoreDiscover();
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+    }
+
+    @Override
+    public void mouseMoved(double mouseX, double mouseY) {
+        if (moreBundles != null) moreBundles.hover(mouseX, mouseY);
     }
 
     @Override
@@ -1504,29 +1436,11 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         return loadHandlers.get(target.getType());
     }
 
-    private void enterCameraMode() {
+    private void addScreenshots() {
         SchematicEntry selected = gridState.getSelectedSchematic();
-        if (selected == null) {
-            setStatus(Words.SELECT_FIRST, GuiColors.WARNING, 2000);
-            return;
+        if (isOwn(selected)) {
+            CameraMode.start(BuildScreenshots.cameraFor(selected.id(), journey));
         }
-
-        CameraMode.start(LibraryState.get().isKnownToOwn(selected.id())
-                ? BuildScreenshots.cameraFor(selected.id(), journey)
-                : new LibraryShots(journey));
-    }
-
-    private String cameraWords() {
-        SchematicEntry selected = gridState.getSelectedSchematic();
-        return selected != null && LibraryState.get().isKnownToOwn(selected.id())
-                ? Words.ADD_SCREENSHOTS : Words.TAKE_SCREENSHOTS;
-    }
-
-    private int cameraBtnW() {
-        int labelled = Math.max(this.font.width(Words.TAKE_SCREENSHOTS),
-                this.font.width(Words.ADD_SCREENSHOTS)) + BTN_GAP * 2;
-        int rowEnd = INFO_X + LOAD_BTN_W + uploadBtnW() + labelled + ACTION_BTN_W + BTN_GAP * 3;
-        return rowEnd <= this.width - TARGET_INFO_MARGIN ? labelled : ACTION_BTN_W;
     }
 
     private void openUploadScreen() {
@@ -1551,11 +1465,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
                 ? null : gridState.getPinnedBundles().get(index).id();
     }
 
-    private int uploadBtnW() {
-        return UploadScreen.DESK.holdsWork()
-                ? this.font.width(Words.RESUME_UPLOAD) + BTN_GAP * 2 : ACTION_BTN_W;
-    }
-
     private void openPaletteScreen() {
         SchematicEntry selected = gridState.getSelectedSchematic();
         if (selected == null) {
@@ -1565,30 +1474,24 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         Minecraft.getInstance().setScreen(new PaletteScreen(selected, journey));
     }
 
-    private void handleTabBarClick(double mouseX, double mouseY, int button) {
-        if (discoverTabX >= 0 && isOver((int) mouseX, (int) mouseY,
-                discoverTabX, TAB_Y_OFFSET, discoverTabW, TAB_H)) {
+    private void handleTabBarClick(double mouseX, double mouseY) {
+        if (tabs.discover().box().contains(mouseX, mouseY)) {
             switchScope(GridState.Scope.DISCOVER);
-            return;
-        }
-        if (libraryTabX >= 0 && isOver((int) mouseX, (int) mouseY,
-                libraryTabX, TAB_Y_OFFSET, libraryTabW, TAB_H)) {
+        } else if (tabs.library().box().contains(mouseX, mouseY)) {
             switchScope(GridState.Scope.MY_LIBRARY);
-            return;
-        }
-
-        if (plusTabX >= 0 && isOver((int) mouseX, (int) mouseY,
-                plusTabX, TAB_Y_OFFSET, plusTabW, TAB_H)) {
+        } else if (tabs.all().box().contains(mouseX, mouseY)) {
+            selectBundle(-1);
+        } else if (tabs.more() != null && tabs.more().box().contains(mouseX, mouseY)) {
+            openMoreBundles();
+        } else if (tabs.plus().box().contains(mouseX, mouseY)) {
             Minecraft.getInstance().setScreen(
                     new NewBundleScreen(new LibraryScreen(journey), null));
-            return;
-        }
-
-        for (int i = 0; i < bundleTabBounds.size(); i++) {
-            int[] b = bundleTabBounds.get(i);
-            if (isOver((int) mouseX, (int) mouseY, b[0], TAB_Y_OFFSET, b[1], TAB_H)) {
-                selectBundle(i - 1);
-                return;
+        } else {
+            for (int i = 0; i < tabs.bundles().size(); i++) {
+                if (tabs.bundles().get(i).box().contains(mouseX, mouseY)) {
+                    selectBundle(i);
+                    return;
+                }
             }
         }
     }
@@ -1599,52 +1502,39 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         actionFocus = ACTION_NONE;
     }
 
-    private void handleBottomBarClick(double mouseX, double mouseY, int button) {
-        int mx = (int) mouseX;
-        int my = (int) mouseY;
-        int barY2 = this.height - BOTTOM_BAR_H - STATUS_BAR_H;
-
-        int previewTop = barY2 + 4;
-        int previewH = BOTTOM_BAR_H - 8;
-        if (isOver(mx, my, PREVIEW_X, previewTop, PREVIEW_W, previewH)) {
+    private void handleBottomBarClick(double mouseX, double mouseY) {
+        if (bar == null) return;
+        if (canExpandPreview() && bar.preview().contains(mouseX, mouseY)) {
             togglePreviewExpand();
-            return;
-        }
-
-        if (isOver(mx, my, INFO_X, btnY, LOAD_BTN_W, ACTION_BTN_H)) {
-            loadSelectedSchematic();
-            return;
-        }
-
-        int uploadBtnX = INFO_X + LOAD_BTN_W + BTN_GAP;
-        if (isOver(mx, my, uploadBtnX, btnY, uploadBtnW(), ACTION_BTN_H)) {
-            openUploadScreen();
-            return;
-        }
-
-        int camBtnX = uploadBtnX + uploadBtnW() + BTN_GAP;
-        if (isOver(mx, my, camBtnX, btnY, cameraBtnW(), ACTION_BTN_H)) {
-            enterCameraMode();
-            return;
-        }
-
-        int palBtnX = camBtnX + cameraBtnW() + BTN_GAP;
-        if (isOver(mx, my, palBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
+        } else if (bar.load().box().contains(mouseX, mouseY)) {
+            if (setupHelpUrl() != null) {
+                ConfirmLinkScreen.confirmLinkNow(this, setupHelpUrl());
+            } else {
+                loadSelectedSchematic();
+            }
+        } else if (bar.palette().box().contains(mouseX, mouseY)) {
             openPaletteScreen();
-            return;
-        }
-
-        String helpUrl = targetDevice.isBlocked() ? targetDevice.helpUrl() : null;
-        if (helpUrl != null && isOver(mx, my, this.width - TARGET_INFO_MARGIN, barY2 + 2,
-                TARGET_INFO_MARGIN, BOTTOM_BAR_H - 4)) {
-            ConfirmLinkScreen.confirmLinkNow(this, helpUrl);
+        } else if (bar.addScreenshots() != null
+                && bar.addScreenshots().box().contains(mouseX, mouseY)) {
+            addScreenshots();
         }
     }
 
+    @Nullable
+    private String setupHelpUrl() {
+        return targetDevice.isBlocked() ? targetDevice.helpUrl() : null;
+    }
+
+    private boolean canExpandPreview() {
+        SchematicEntry selected = gridState.getSelectedSchematic();
+        return bar != null && bar.preview() != null && selected != null
+                && SchematicPreviewRenderer.get().isReady(selected.id());
+    }
+
     private int getTileIndexAt(double mouseX, double mouseY) {
-        if (mouseY < gridTop || mouseY >= gridTop + gridViewHeight()) return -1;
+        if (mouseY < grid.y() || mouseY >= grid.y() + gridViewHeight()) return -1;
         return gridState.getLayout().tileAt((int) mouseX,
-                (int) mouseY - gridTop + gridState.getScrollOffset());
+                (int) mouseY - grid.y() + gridState.getScrollOffset());
     }
 
     private void togglePreviewExpand() {
@@ -1683,18 +1573,19 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     }
 
     private void renderThumbnailPreview(GuiGraphics graphics, SchematicEntry selected,
-                                         int previewTop, int previewH) {
+                                         LibraryLayout.Box preview) {
         ThumbnailCache.Thumbnail image = ThumbnailCache.get().get(
                 selected.id(), selected.thumbnailUrl());
         if (image != null) {
             ImageScale.Size fitted = ImageScale.fit(image.width(), image.height(),
-                    PREVIEW_W - 2, previewH - 2);
-            graphics.blit(image.location(), PREVIEW_X + (PREVIEW_W - fitted.width()) / 2,
-                    previewTop + (previewH - fitted.height()) / 2, 0, 0,
+                    preview.w() - 2, preview.h() - 2);
+            graphics.blit(image.location(), preview.x() + (preview.w() - fitted.width()) / 2,
+                    preview.y() + (preview.h() - fitted.height()) / 2, 0, 0,
                     fitted.width(), fitted.height(), fitted.width(), fitted.height());
         } else {
             graphics.drawCenteredString(this.font, "Preview",
-                    PREVIEW_X + PREVIEW_W / 2, previewTop + previewH / 2 - 4, GuiColors.TEXT_DIM);
+                    preview.x() + preview.w() / 2, preview.y() + preview.h() / 2 - 4,
+                    GuiColors.TEXT_DIM);
         }
     }
 
@@ -1717,16 +1608,12 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         this.tooltipY = y;
     }
 
-    private static boolean isOver(int mouseX, int mouseY, int x, int y, int w, int h) {
-        return mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h;
+    private void drawLine(GuiGraphics graphics, LibraryLayout.Line line, int color) {
+        graphics.drawString(this.font, line.text(), line.x(), line.y(), color, false);
     }
 
-    private static void drawBorder(GuiGraphics graphics,
-                                    int x, int y, int w, int h, int color) {
-        graphics.fill(x, y, x + w, y + 1, color);
-        graphics.fill(x, y + h - 1, x + w, y + h, color);
-        graphics.fill(x, y, x + 1, y + h, color);
-        graphics.fill(x + w - 1, y, x + w, y + h, color);
+    private static void drawBorder(GuiGraphics graphics, LibraryLayout.Box box, int color) {
+        graphics.renderOutline(box.x(), box.y(), box.w(), box.h(), color);
     }
 
     private String truncate(String text, int maxLen) {
@@ -1735,22 +1622,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     }
 
     private String truncateToWidth(String text, int maxWidth) {
-        if (this.font.width(text) <= maxWidth) return text;
-        String ellipsis = "\u2026";
-        int ellipsisW = this.font.width(ellipsis);
-        int available = maxWidth - ellipsisW;
-        if (available <= 0) return ellipsis;
-
-        int lo = 0, hi = text.length();
-        while (lo < hi) {
-            int mid = (lo + hi + 1) / 2;
-            if (this.font.width(text.substring(0, mid)) <= available) {
-                lo = mid;
-            } else {
-                hi = mid - 1;
-            }
-        }
-        return text.substring(0, lo) + ellipsis;
+        return LibraryLayout.cut(text, maxWidth, this.font::width);
     }
 
     @Nullable

@@ -4,6 +4,7 @@ import com.schematicraft.api.SchematiCraftAPI;
 
 import javax.annotation.Nullable;
 import java.io.IOException;
+import java.nio.file.FileSystemException;
 
 public record ApiFailure(Kind kind, String message) {
     private static final int MAX_BODY_CHARS = 500;
@@ -34,6 +35,13 @@ public record ApiFailure(Kind kind, String message) {
         }
         return new ApiFailure(root instanceof IOException ? Kind.UNAVAILABLE : Kind.OTHER,
                 rootMessage(ex));
+    }
+
+    public static boolean mayPass(Throwable ex) {
+        Kind kind = of(ex).kind();
+        boolean refusedHere = IngameDownload.causeOf(ex, IllegalStateException.class) != null
+                || IngameDownload.causeOf(ex, FileSystemException.class) != null;
+        return kind == Kind.THROTTLED || kind == Kind.UNAVAILABLE && !refusedHere;
     }
 
     private static ApiFailure ofStatus(int status, String message) {

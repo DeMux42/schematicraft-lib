@@ -1,5 +1,10 @@
 package com.schematicraft.lib.core;
 
+import com.schematicraft.api.SchematiCraftAPI;
+
+import java.io.IOException;
+import java.net.SocketTimeoutException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,7 +30,7 @@ public final class ScreenshotAdderCheck {
         }
 
         private void fail(int request) {
-            answers.get(request).completeExceptionally(new IllegalStateException("timed out"));
+            answers.get(request).completeExceptionally(new SocketTimeoutException());
         }
 
         @Override public CompletableFuture<Integer> send(String build, List<Path> screenshots) {
@@ -37,7 +42,9 @@ public final class ScreenshotAdderCheck {
         @Override public void added(int count, boolean someWereLost) {
             shown.add("added " + count + (someWereLost ? ", some lost" : ""));
         }
-        @Override public void failed(Throwable failure) { shown.add("failed"); }
+        @Override public void failed(Throwable failure, boolean canRetry) {
+            shown.add(canRetry ? "failed" : "refused");
+        }
         @Override public void allWereLost() { shown.add("all lost"); }
         @Override public String key() { return "a"; }
         @Override public void save(String key) { }
@@ -49,6 +56,7 @@ public final class ScreenshotAdderCheck {
         sendsNothingWithoutPictures();
         reportsLostPictures();
         resendsOnlyWhenAsked();
+        keepsOnlyWhatMayStillPass();
         keepsEachBuildsPicturesApart();
         staysWithTheAccount();
         CHECKS.finish();
@@ -137,7 +145,35 @@ public final class ScreenshotAdderCheck {
         World broken = new World();
         broken.refusesToStart = true;
         shoot(broken, "a", ONE).finished();
-        CHECKS.eq("a request that cannot start is a failure", true, broken.adder.hasFailed());
+        CHECKS.eq("a request that cannot start is said once", List.of("refused"), broken.shown);
+        CHECKS.eq("and is not kept", false, broken.adder.hasFailed());
+    }
+
+    private static void keepsOnlyWhatMayStillPass() {
+        keeps(true, "no connection", new IOException("unreachable"));
+        keeps(true, "a timeout", new SocketTimeoutException());
+        keeps(true, "429", new SchematiCraftAPI.RateLimitException("slow down", 10));
+        for (int status : new int[] {500, 503}) keeps(true, "" + status, answer(status));
+        for (int status : new int[] {400, 401, 403, 404, 413, 415}) {
+            keeps(false, "" + status, answer(status));
+        }
+        keeps(false, "an unreadable picture",
+                new IllegalStateException("unreadable", new IOException("bad file")));
+        keeps(false, "a missing picture", new NoSuchFileException("1.png"));
+    }
+
+    private static Exception answer(int status) {
+        return new SchematiCraftAPI.APIException("HTTP " + status, "", status);
+    }
+
+    private static void keeps(boolean kept, String what, Exception failure) {
+        World world = new World();
+        shoot(world, "a", ONE).finished();
+        world.answers.get(0).completeExceptionally(new RuntimeException(failure));
+        CHECKS.eq(what + " keeps the pictures", kept, world.adder.hasFailed());
+        CHECKS.eq(what + " is said once", List.of(kept ? "failed" : "refused"), world.shown);
+        world.adder.retry();
+        CHECKS.eq(what + " is sent again on Retry", kept ? 2 : 1, world.sent.size());
     }
 
     private static void keepsEachBuildsPicturesApart() {
