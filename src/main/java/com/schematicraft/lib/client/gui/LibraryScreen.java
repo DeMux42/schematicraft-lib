@@ -115,7 +115,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     private long libraryRevision = -1;
     private long discoverRevision = -1;
     private long accountGeneration = ClientAccount.session().generation();
-    private boolean announceLibrary = false;
+    private boolean showsLibraryProgress = false;
 
     private int discoverTabX = -1, discoverTabW = 0;
     private int libraryTabX = -1, libraryTabW = 0;
@@ -130,7 +130,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     private static final int ACTION_CAMERA = 2;
     private static final int ACTION_PALETTE = 3;
     private static final int ACTION_SCOPE = 4;
-    private static final int ACTION_COUNT = 5;
+    private static final int ACTION_RETRY = 5;
+    private static final int ACTION_COUNT = 6;
     private int actionFocus = ACTION_NONE;
     private GridState.Scope focusedScope = GridState.Scope.DISCOVER;
 
@@ -170,7 +171,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             actionFocus = ACTION_NONE;
         });
         searchField.setHint(Component.literal(gridState.isDiscover()
-                ? "Search public schematics, Enter to search"
+                ? Words.SEARCH_HINT
                 : "Type to filter..."));
         searchField.setCanLoseFocus(false);
         searchField.setFocused(true);
@@ -178,7 +179,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         this.setInitialFocus(searchField);
 
         int retryW = this.font.width(Words.RETRY) + RETRY_PAD;
-        retryButton = Button.builder(Component.literal(Words.RETRY), b -> retryFailedRequest())
+        retryButton = Button.builder(Component.literal(Words.RETRY), b -> retryVisibleFailure())
                 .bounds((this.width - retryW) / 2, 0, retryW, RETRY_H).build();
 
         if (LibraryState.get().needsLoad() && ModConfig.hasApiKey()) loadLibrary();
@@ -216,6 +217,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     public static void forgetAccount() {
         handoffStatus = null;
         GridState.forgetAccount();
+        BuildScreenshots.ADDER.clear();
     }
 
     @Override
@@ -228,6 +230,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         if (LibraryState.get().needsLoad() && ModConfig.hasApiKey()) loadLibrary();
         syncGrid();
         if (gridState.isDiscover()) tickDiscover();
+        gridState.setViewHeight(gridViewHeight());
         gridState.tickStatus();
     }
 
@@ -270,20 +273,14 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         if (gridState.isDiscover() && gridState.getSelectedIndex() < 0) {
             gridState.setSelectedIndex(0);
         }
-        if (libraryChanged) announceLibraryLoad(library);
+        if (libraryChanged) endLibraryProgress(library);
         return true;
     }
 
-    private void announceLibraryLoad(LibraryState library) {
-        if (library.isLibraryLoading() || !announceLibrary) return;
-        announceLibrary = false;
-        if (gridState.isDiscover()) return;
-        if (library.isLibraryLoaded()) {
-            setStatus(gridState.getSchematicCount() + " schematics loaded",
-                    GuiColors.SUCCESS, 3000);
-        } else {
-            gridState.clearStatus();
-        }
+    private void endLibraryProgress(LibraryState library) {
+        if (library.isLibraryLoading() || !showsLibraryProgress) return;
+        showsLibraryProgress = false;
+        if (!gridState.isDiscover()) gridState.clearStatus();
     }
 
     private void tickDiscover() {
@@ -324,19 +321,13 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
                     }
                     if (!discover.addPage(ticket, result.results(), result.page(),
                             result.hasMore(), result.total())) return;
-                    if (!gridState.isDiscover()) return;
-                    if (page <= 1) {
-                        setStatus(result.total() + " public schematics",
-                                GuiColors.SUCCESS, 2500);
-                    } else {
-                        gridState.clearStatus();
-                    }
+                    if (gridState.isDiscover()) gridState.clearStatus();
                 }));
     }
 
     private void failDiscover(long ticket, long session, ApiFailure failure) {
         String message = failure.kind() == ApiFailure.Kind.THROTTLED
-                ? "Too many searches, wait a moment" : failure.message();
+                ? "Too many searches, wait a moment" : Words.SEARCH_FAILED;
         if (!DiscoverState.get().setError(ticket, message)) return;
         if (gridState.isDiscover()) gridState.clearStatus();
         SchematiCraftAPIWrapper.get().rejectInvalidKey(session, failure);
@@ -344,10 +335,24 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
 
     @Nullable
     private String visibleFailure() {
+        String listFailure = listFailure();
+        if (listFailure != null) return listFailure;
+        return BuildScreenshots.ADDER.hasFailed() ? Words.ADD_FAILED : null;
+    }
+
+    @Nullable
+    private String listFailure() {
         if (!ModConfig.hasApiKey()) return null;
         if (gridState.isDiscover()) return DiscoverState.get().getError();
-        String error = LibraryState.get().getLibraryError();
-        return error != null ? "Load failed: " + error : null;
+        return LibraryState.get().getLibraryError() != null ? Words.LIBRARY_FAILED : null;
+    }
+
+    private void retryVisibleFailure() {
+        if (listFailure() != null) {
+            retryFailedRequest();
+        } else {
+            BuildScreenshots.ADDER.retry();
+        }
     }
 
     private void retryFailedRequest() {
@@ -505,7 +510,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         if (searchField == null) return;
         searchField.setValue(gridState.getSearchText());
         searchField.setHint(Component.literal(gridState.isDiscover()
-                ? "Search public schematics, Enter to search"
+                ? Words.SEARCH_HINT
                 : "Type to filter..."));
     }
 
@@ -560,11 +565,12 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         }
 
         String failure = visibleFailure();
+        boolean listFailed = listFailure() != null;
+        if (!listFailed && displayList.isEmpty()) renderGridPlaceholder(graphics);
         if (failure != null) {
-            renderFailure(graphics, failure, displayList.isEmpty(), mouseX, mouseY);
-        } else if (displayList.isEmpty()) {
-            renderGridPlaceholder(graphics);
-        } else if (gridState.isDiscover() && DiscoverState.get().isLoading()) {
+            renderFailure(graphics, failure, listFailed && displayList.isEmpty(), mouseX, mouseY);
+        } else if (!displayList.isEmpty() && gridState.isDiscover()
+                && DiscoverState.get().isLoading()) {
             graphics.drawCenteredString(this.font, "Loading more...",
                     this.width / 2, gridBottom - 14, GuiColors.TEXT_DIM);
         }
@@ -574,17 +580,18 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         renderScrollbar(graphics, mouseX, mouseY);
     }
 
-    private void renderFailure(GuiGraphics graphics, String failure, boolean gridEmpty,
+    private void renderFailure(GuiGraphics graphics, String failure, boolean centered,
                                int mouseX, int mouseY) {
-        int top = gridEmpty
+        int top = centered
                 ? gridTop + (gridHeight - FAILURE_STRIP_H) / 2
                 : gridBottom - FAILURE_STRIP_H;
-        if (!gridEmpty) {
+        if (!centered) {
             graphics.fill(0, top, this.width - SCROLLBAR_W, gridBottom, GuiColors.STATUS_BAR_BG);
         }
         graphics.drawCenteredString(this.font,
                 truncateToWidth(failure, gridWidth), this.width / 2, top + 3, GuiColors.ERROR);
         retryButton.setY(top + FAILURE_STRIP_H - RETRY_H - 1);
+        retryButton.setFocused(actionFocus == ACTION_RETRY);
         retryButton.render(graphics, mouseX, mouseY, 0);
     }
 
@@ -625,8 +632,10 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         } else {
             graphics.drawCenteredString(this.font, "Your library is empty",
                     cx, cy - 6, GuiColors.TEXT_SECONDARY);
-            graphics.drawCenteredString(this.font, "Upload a build, or grab one from Discover",
-                    cx, cy + 6, GuiColors.TEXT_DIM);
+            if (uploadReady) {
+                graphics.drawCenteredString(this.font, "Upload a build, or grab one from Discover",
+                        cx, cy + 6, GuiColors.TEXT_DIM);
+            }
         }
     }
 
@@ -865,21 +874,22 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         }
 
         int camBtnX = uploadBtnX + uploadBtnW() + BTN_GAP;
-        graphics.fill(camBtnX, btnY, camBtnX + ACTION_BTN_W,
+        int camBtnW = cameraBtnW();
+        boolean cameraLabelFits = camBtnW > ACTION_BTN_W;
+        graphics.fill(camBtnX, btnY, camBtnX + camBtnW,
                 btnY + ACTION_BTN_H, GuiColors.BTN_CAMERA_BG);
-        drawBorder(graphics, camBtnX, btnY, ACTION_BTN_W,
+        drawBorder(graphics, camBtnX, btnY, camBtnW,
                 ACTION_BTN_H, GuiColors.BTN_CAMERA_BORDER);
-        graphics.drawCenteredString(this.font, "[C]amera",
-                camBtnX + ACTION_BTN_W / 2, btnY + 4, GuiColors.BTN_CAMERA_TEXT);
+        graphics.drawCenteredString(this.font, cameraLabelFits ? cameraWords() : "[C]amera",
+                camBtnX + camBtnW / 2, btnY + 4, GuiColors.BTN_CAMERA_TEXT);
 
-        if (isOver(mouseX, mouseY, camBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
-            scheduleTooltip(List.of(
-                    Component.literal(Words.TAKE_SCREENSHOTS),
-                    Component.literal("\u00a78" + Words.CAMERA_SHORTCUT)
-            ), mouseX, mouseY);
+        if (isOver(mouseX, mouseY, camBtnX, btnY, camBtnW, ACTION_BTN_H)) {
+            Component shortcut = Component.literal("\u00a78" + Words.CAMERA_SHORTCUT);
+            scheduleTooltip(cameraLabelFits ? List.of(shortcut)
+                    : List.of(Component.literal(cameraWords()), shortcut), mouseX, mouseY);
         }
 
-        int palBtnX = camBtnX + ACTION_BTN_W + BTN_GAP;
+        int palBtnX = camBtnX + camBtnW + BTN_GAP;
         boolean palEnabled = selected != null;
         int palBg = palEnabled ? 0xFF1A1A2A : GuiColors.BTN_BG;
         int palBorder = palEnabled ? 0xFF3A3A5A : GuiColors.BORDER_DARK;
@@ -899,7 +909,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             ), mouseX, mouseY);
         }
 
-        if (actionFocus != ACTION_NONE && actionFocus != ACTION_SCOPE) {
+        if (actionFocus >= ACTION_LOAD && actionFocus <= ACTION_PALETTE) {
             int ringX = switch (actionFocus) {
                 case ACTION_LOAD -> INFO_X;
                 case ACTION_UPLOAD -> uploadBtnX;
@@ -909,6 +919,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             int ringW = switch (actionFocus) {
                 case ACTION_LOAD -> LOAD_BTN_W;
                 case ACTION_UPLOAD -> uploadBtnW;
+                case ACTION_CAMERA -> camBtnW;
                 default -> ACTION_BTN_W;
             };
             drawBorder(graphics, ringX - 1, btnY - 1, ringW + 2, ACTION_BTN_H + 2,
@@ -1155,7 +1166,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             return true;
         }
         if (ctrl && keyCode == GLFW.GLFW_KEY_K) {
-            enterCameraMode();
+            if (!gridWasOutdated) enterCameraMode();
             return true;
         }
         if (ctrl && keyCode == GLFW.GLFW_KEY_P) {
@@ -1239,7 +1250,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
                 case LOAD -> loadSelectedSchematic();
                 case WAIT -> { }
             }
-        } else if (visibleFailure() != null) {
+        } else if (listFailure() != null) {
             retryFailedRequest();
         } else {
             loadSelectedSchematic();
@@ -1256,7 +1267,16 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         afterGridMove();
     }
 
+    private void narrateSelection() {
+        SchematicEntry selected = gridState.getSelectedSchematic();
+        if (selected == null) return;
+        Minecraft.getInstance().getNarrator().sayNow(Words.selectedBuild(
+                selected.title() != null ? selected.title() : "Untitled",
+                gridState.getSelectedIndex() + 1, gridState.getSchematicCount()));
+    }
+
     private void afterGridMove() {
+        narrateSelection();
         actionFocus = ACTION_NONE;
         maybeLoadMoreDiscover();
     }
@@ -1273,6 +1293,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             case ACTION_LOAD -> !loader.isRunning() && visibleLoadRefusal(selected) == null;
             case ACTION_UPLOAD -> uploadReady || UploadScreen.DESK.holdsWork();
             case ACTION_CAMERA, ACTION_PALETTE -> hasSelection;
+            case ACTION_RETRY -> visibleFailure() != null;
             default -> true;
         };
     }
@@ -1283,6 +1304,10 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             case ACTION_UPLOAD -> openUploadScreen();
             case ACTION_CAMERA -> enterCameraMode();
             case ACTION_PALETTE -> openPaletteScreen();
+            case ACTION_RETRY -> {
+                retryVisibleFailure();
+                actionFocus = ACTION_NONE;
+            }
             case ACTION_SCOPE -> {
                 switchScope(focusedScope);
                 actionFocus = ACTION_NONE;
@@ -1320,6 +1345,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             if (tileIdx >= 0 && button == 0) {
                 actionFocus = ACTION_NONE;
                 gridState.setSelectedIndex(tileIdx);
+                narrateSelection();
                 if (tileClicks.click(gridState.keyAt(tileIdx), System.currentTimeMillis())) {
                     loadSelectedSchematic();
                 }
@@ -1373,7 +1399,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     }
 
     private void loadLibrary() {
-        announceLibrary = true;
+        showsLibraryProgress = true;
         if (!gridState.isDiscover()) setStatus("Loading library...", GuiColors.INFO, 0);
         SchematiCraftAPIWrapper.get().loadLibrary();
     }
@@ -1485,7 +1511,22 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             return;
         }
 
-        CameraMode.start(new LibraryShots(journey));
+        CameraMode.start(LibraryState.get().isKnownToOwn(selected.id())
+                ? BuildScreenshots.cameraFor(selected.id(), journey)
+                : new LibraryShots(journey));
+    }
+
+    private String cameraWords() {
+        SchematicEntry selected = gridState.getSelectedSchematic();
+        return selected != null && LibraryState.get().isKnownToOwn(selected.id())
+                ? Words.ADD_SCREENSHOTS : Words.TAKE_SCREENSHOTS;
+    }
+
+    private int cameraBtnW() {
+        int labelled = Math.max(this.font.width(Words.TAKE_SCREENSHOTS),
+                this.font.width(Words.ADD_SCREENSHOTS)) + BTN_GAP * 2;
+        int rowEnd = INFO_X + LOAD_BTN_W + uploadBtnW() + labelled + ACTION_BTN_W + BTN_GAP * 3;
+        return rowEnd <= this.width - TARGET_INFO_MARGIN ? labelled : ACTION_BTN_W;
     }
 
     private void openUploadScreen() {
@@ -1582,12 +1623,12 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         }
 
         int camBtnX = uploadBtnX + uploadBtnW() + BTN_GAP;
-        if (isOver(mx, my, camBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
+        if (isOver(mx, my, camBtnX, btnY, cameraBtnW(), ACTION_BTN_H)) {
             enterCameraMode();
             return;
         }
 
-        int palBtnX = camBtnX + ACTION_BTN_W + BTN_GAP;
+        int palBtnX = camBtnX + cameraBtnW() + BTN_GAP;
         if (isOver(mx, my, palBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
             openPaletteScreen();
             return;

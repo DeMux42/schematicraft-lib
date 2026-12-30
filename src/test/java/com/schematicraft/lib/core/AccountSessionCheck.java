@@ -1,6 +1,7 @@
 package com.schematicraft.lib.core;
 
 import com.schematicraft.api.SchematiCraftAPI;
+import com.schematicraft.lib.client.gui.Words;
 
 import java.net.ConnectException;
 import java.util.ArrayList;
@@ -38,7 +39,32 @@ public final class AccountSessionCheck {
         offlineDiscoverWaitsForRetry();
         failuresAreTyped();
         unexpectedShapesAreNotEmptyResults();
+        onlyUnbundledBuildsAreKnownToBeOwn();
+        countsAddedScreenshots();
         CHECKS.finish();
+    }
+
+    private static void onlyUnbundledBuildsAreKnownToBeOwn() {
+        LibraryState library = LibraryState.get();
+        library.reset();
+        library.completeLoad(library.beginLoad(),
+                List.of(new BundleEntry("b", "Bundle", null,
+                        List.of(new SchematicEntry("theirs", "Maybe theirs")))),
+                List.of(PRIVATE_A));
+        CHECKS.eq("an unbundled build is own", true, library.isKnownToOwn("a1"));
+        CHECKS.eq("a bundled build may be a stranger's", false, library.isKnownToOwn("theirs"));
+        CHECKS.eq("a build outside the library is not own", false, library.isKnownToOwn("x"));
+        library.reset();
+        CHECKS.eq("nothing is own after the account ends", false, library.isKnownToOwn("a1"));
+    }
+
+    private static void countsAddedScreenshots() {
+        CHECKS.eq("the server's count is used", 2,
+                ApiJsonParser.parseAddedScreenshots("{\"added\":2}", 3));
+        CHECKS.eq("an accepted request without a count is still a success", 3,
+                ApiJsonParser.parseAddedScreenshots("", 3));
+        CHECKS.eq("one", "Added 1 screenshot.", Words.screenshotsAdded(1));
+        CHECKS.eq("several", "Added 2 screenshots.", Words.screenshotsAdded(2));
     }
 
     private static void failedOrCanceledCandidateIsNeverSaved() {

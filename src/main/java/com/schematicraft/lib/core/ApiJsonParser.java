@@ -93,6 +93,14 @@ public class ApiJsonParser {
                 ? UploadOutcome.SAVED : UploadOutcome.SAVED_WITHOUT_BUNDLE;
     }
 
+    public static int parseAddedScreenshots(String json, int sent) {
+        try {
+            return JsonParser.parseString(json).getAsJsonObject().get("added").getAsInt();
+        } catch (RuntimeException e) {
+            return sent;
+        }
+    }
+
     private static JsonArray requiredArray(JsonObject root, String key) {
         JsonElement value = root.get(key);
         if (value == null || !value.isJsonArray()) {

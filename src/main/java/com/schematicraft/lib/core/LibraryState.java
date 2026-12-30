@@ -22,6 +22,10 @@ public class LibraryState {
 
     public synchronized List<BundleEntry> getBundles() { return bundles; }
     public synchronized List<SchematicEntry> getUnbundled() { return unbundled; }
+    public synchronized boolean isKnownToOwn(String schematicId) {
+        return unbundled.stream().anyMatch(schematic -> schematic.id().equals(schematicId));
+    }
+
     public synchronized boolean isLibraryLoaded() { return libraryLoaded; }
     public synchronized boolean isLibraryLoading() { return libraryLoading; }
     @Nullable public synchronized String getLibraryError() { return libraryError; }

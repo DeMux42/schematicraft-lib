@@ -9,9 +9,7 @@ import java.nio.file.Path;
 final class LibraryShots implements CameraSession.Destination {
     private final EditorJourney journey;
     private final long account = ClientAccount.session().generation();
-    private int saved;
-    private int saving;
-    private boolean finished;
+    private int count;
 
     LibraryShots(EditorJourney journey) {
         this.journey = journey;
@@ -19,24 +17,20 @@ final class LibraryShots implements CameraSession.Destination {
 
     @Override
     public int count() {
-        return saved + saving;
+        return count;
     }
 
     @Override
     public void saving() {
-        saving++;
+        count++;
     }
 
     @Override
-    public void saved(Path screenshot) {
-        saving--;
-        saved++;
-        announceWhenAllAreSaved();
-    }
+    public void saved(Path screenshot) { }
 
     @Override
     public void lost(boolean shown) {
-        saving--;
+        count--;
         if (!shown && ClientAccount.session().isCurrent(account)) {
             LibraryScreen.announce(Words.CAPTURE_FAILED, GuiColors.ERROR);
         }
@@ -44,18 +38,9 @@ final class LibraryShots implements CameraSession.Destination {
 
     @Override
     public void finished() {
-        finished = true;
-        announceWhenAllAreSaved();
         Minecraft.getInstance().setScreen(new LibraryScreen(journey));
     }
 
     @Override
     public void interrupted() { }
-
-    private void announceWhenAllAreSaved() {
-        if (finished && saving == 0 && saved > 0
-                && ClientAccount.session().isCurrent(account)) {
-            LibraryScreen.announce("Screenshots captured", GuiColors.SUCCESS);
-        }
-    }
 }

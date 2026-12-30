@@ -31,5 +31,19 @@ public final class Words {
     public static final String UNREADABLE_SCREENSHOT =
             "Remove the unreadable screenshot and try again.";
 
+    public static final String SEARCH_HINT = "Search public schematics";
+    public static final String SEARCH_FAILED = "Search failed.";
+    public static final String LIBRARY_FAILED = "Could not load your library.";
+    public static final String ADD_SCREENSHOTS = "Add screenshots";
+    public static final String ADD_FAILED = "Could not add screenshots.";
+
     private Words() {}
+
+    public static String screenshotsAdded(int count) {
+        return count == 1 ? "Added 1 screenshot." : "Added " + count + " screenshots.";
+    }
+
+    public static String selectedBuild(String title, int position, int total) {
+        return title + ", " + position + " of " + total;
+    }
 }

@@ -2,6 +2,7 @@ package com.schematicraft.lib.network;
 
 import com.schematicraft.api.SchematiCraftAPI;
 import com.schematicraft.lib.client.ClientAccount;
+import com.schematicraft.lib.client.Screenshots;
 import com.schematicraft.lib.config.ModConfig;
 import com.schematicraft.lib.core.ApiFailure;
 import com.schematicraft.lib.core.ApiJsonParser;
@@ -70,6 +71,13 @@ public class SchematiCraftAPIWrapper {
                     file, title, description, minecraftVersion, loader, null,
                     false, bundleId, images), bundleId);
         });
+    }
+
+    public CompletableFuture<Integer> addScreenshots(String schematicId, List<Path> screenshots) {
+        SchematiCraftAPI client = createClient();
+        return runAsync(() -> Screenshots.withJpegs(screenshots,
+                jpegs -> ApiJsonParser.parseAddedScreenshots(
+                        client.addScreenshots(schematicId, jpegs), jpegs.size())));
     }
 
     public CompletableFuture<String> checkKey(String candidate) {
