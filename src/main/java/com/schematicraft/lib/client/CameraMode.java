@@ -42,6 +42,10 @@ public class CameraMode {
         LOGGER.info("CameraMode events registered");
     }
 
+    public static boolean isActive() {
+        return session != null;
+    }
+
     public static void start(CameraSession.Destination destination) {
         if (session != null) return;
         Minecraft mc = Minecraft.getInstance();

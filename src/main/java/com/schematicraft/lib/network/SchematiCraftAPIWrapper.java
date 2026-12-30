@@ -58,13 +58,6 @@ public class SchematiCraftAPIWrapper {
 
     public ExecutorService getExecutor() { return executor; }
 
-    public CompletableFuture<Boolean> uploadFile(
-            Path file, String title, String description, String minecraftVersion,
-            String loader, String bundleId, List<Path> images) {
-        return sendFile(file, title, description, minecraftVersion, loader, bundleId, images)
-                .thenApply(outcome -> outcome == UploadOutcome.DUPLICATE);
-    }
-
     public CompletableFuture<UploadOutcome> sendFile(
             Path file, String title, String description, String minecraftVersion,
             String loader, String bundleId, List<Path> images) {
