@@ -1,41 +1,37 @@
 package com.schematicraft.lib.client.gui;
 
-import com.mojang.logging.LogUtils;
 import com.schematicraft.lib.client.ClientAccount;
-import com.schematicraft.lib.config.ModConfig;
+import com.schematicraft.lib.core.ApiFailure;
 import com.schematicraft.lib.core.BlockMapping;
 import com.schematicraft.lib.core.PaletteEntry;
+import com.schematicraft.lib.core.PaletteFetch;
 import com.schematicraft.lib.core.SchematicEntry;
 import com.schematicraft.lib.network.SchematiCraftAPIWrapper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
-import org.slf4j.Logger;
 
-import java.util.ArrayList;
 import java.util.List;
 
-public class PaletteScreen extends Screen implements SchematicraftScreen {
-    private static final Logger LOGGER = LogUtils.getLogger();
-
+public class PaletteScreen extends DialogScreen implements SchematicLoader.Display {
     private static final int COLS = 4;
     private static final int CARD_GAP = 6;
     private static final int CARD_PADDING = 8;
     private static final int HEADER_H = 30;
     private static final int FOOTER_H = 40;
+    private static final int RETRY_W = 60;
     private static final int MAPPING_ROW_H = 14;
     private static final int MAX_VISIBLE_MAPPINGS = 6;
 
     private final SchematicEntry schematic;
     private final EditorJourney journey;
-    private final TargetDevice targetDevice;
-    private List<PaletteEntry> palettes = new ArrayList<>();
+    private final SchematicLoader loader;
+    private final long session = ClientAccount.session().generation();
+    private final PaletteFetch fetch = new PaletteFetch();
     private int selectedIndex = -1;
-    private boolean loading = true;
-    private String errorMessage = null;
+    private boolean downloadFailed = false;
     private String statusText = "";
     private int scrollOffset = 0;
     private int maxScroll = 0;
@@ -46,73 +42,79 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
     private int cardH;
 
     private Button applyButton;
-    private Button backButton;
+    private Button retryButton;
 
     public PaletteScreen(SchematicEntry schematic, EditorJourney journey) {
         super(Component.literal("Palettes"));
         this.schematic = schematic;
         this.journey = journey;
-        this.targetDevice = journey.target();
+        this.loader = new SchematicLoader(this, journey, this);
     }
 
     @Override
     protected void init() {
-        super.init();
-
         gridTop = HEADER_H;
         gridBottom = this.height - FOOTER_H;
         int gridWidth = this.width - CARD_PADDING * 2;
         cardW = (gridWidth - CARD_GAP * (COLS - 1)) / COLS;
         cardH = 120;
+        recomputeScroll();
 
         int btnY = this.height - FOOTER_H + 10;
         int centerX = this.width / 2;
 
-        backButton = Button.builder(Component.literal("Back"),
-                b -> Minecraft.getInstance().setScreen(new LibraryScreen(journey)))
-                .bounds(centerX - 130, btnY, 60, 20).build();
-        this.addRenderableWidget(backButton);
+        this.addRenderableWidget(Button.builder(Component.literal("Back"), b -> goBack())
+                .bounds(centerX - 130, btnY, 60, 20).build());
 
-        applyButton = Button.builder(Component.literal("Download with Palette"),
-                b -> downloadWithPalette())
+        applyButton = Button.builder(Component.empty(), b -> downloadWithPalette())
                 .bounds(centerX - 60, btnY, 190, 20).build();
-        applyButton.active = false;
         this.addRenderableWidget(applyButton);
 
-        if (loading) {
-            loadPalettes();
-        }
+        retryButton = Button.builder(Component.literal(Words.RETRY), b -> loadPalettes())
+                .bounds(centerX - RETRY_W / 2, this.height / 2 + 6, RETRY_W, 20).build();
+        this.addRenderableWidget(retryButton);
+
+        if (fetch.needsLoad()) loadPalettes();
+        updateButtons();
+    }
+
+    private void updateButtons() {
+        applyButton.active = selectedIndex >= 0 && !loader.isRunning();
+        applyButton.setMessage(Component.literal(loader.isRunning() ? "Downloading..."
+                : downloadFailed ? Words.RETRY : "Download with Palette"));
+        retryButton.visible = fetch.failure() != null;
+    }
+
+    private void goBack() {
+        Minecraft.getInstance().setScreen(new LibraryScreen(journey));
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (!ClientAccount.session().isCurrent(session)) goBack();
+    }
+
+    @Override
+    public void removed() {
+        loader.detach();
+        fetch.detach();
     }
 
     private void loadPalettes() {
-        if (!ModConfig.hasApiKey()) {
-            loading = false;
-            palettes = new ArrayList<>();
-            return;
-        }
-        loading = true;
-        errorMessage = null;
-        SchematiCraftAPIWrapper.get().loadPalettes(schematic.id()).thenAccept(result -> {
-            Minecraft.getInstance().execute(() -> {
-                palettes = result;
-                loading = false;
+        long ticket = fetch.begin();
+        SchematiCraftAPIWrapper.get().loadPalettes(schematic.id()).whenCompleteAsync((found, ex) -> {
+            if (ex == null) {
+                if (!fetch.complete(ticket, found)) return;
                 recomputeScroll();
-                LOGGER.info("Loaded {} palettes for schematic {}", palettes.size(), schematic.id());
-            });
-        }).exceptionally(ex -> {
-            Minecraft.getInstance().execute(() -> {
-                loading = false;
-                String msg = SchematiCraftAPIWrapper.rootMessage(ex);
-                if (msg.contains("404") || msg.contains("EOF") || msg.contains("Connection")) {
-                    palettes = new ArrayList<>();
-                    LOGGER.debug("Palette load unavailable ({}), showing empty list", msg);
-                } else {
-                    errorMessage = "Failed to load palettes: " + msg;
-                    LOGGER.warn("Palette load failed: {}", errorMessage);
-                }
-            });
-            return null;
-        });
+            } else {
+                ApiFailure failure = ApiFailure.of(ex);
+                if (!fetch.fail(ticket, failure)) return;
+                SchematiCraftAPIWrapper.get().rejectInvalidKey(session, failure);
+            }
+            updateButtons();
+        }, Minecraft.getInstance());
+        updateButtons();
     }
 
     @Override
@@ -121,13 +123,15 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
 
         renderHeader(graphics);
 
-        if (loading) {
+        if (fetch.isLoading()) {
             graphics.drawCenteredString(this.font, "Loading palettes...",
                     this.width / 2, this.height / 2, GuiColors.TEXT_SECONDARY);
-        } else if (errorMessage != null) {
-            graphics.drawCenteredString(this.font, errorMessage,
-                    this.width / 2, this.height / 2, GuiColors.ERROR);
-        } else if (palettes.isEmpty()) {
+        } else if (fetch.failure() != null) {
+            boolean throttled = fetch.failure().kind() == ApiFailure.Kind.THROTTLED;
+            graphics.drawCenteredString(this.font,
+                    throttled ? fetch.failure().message() : Words.PALETTES_FAILED,
+                    this.width / 2, this.height / 2 - 8, GuiColors.ERROR);
+        } else if (fetch.palettes().isEmpty()) {
             graphics.drawCenteredString(this.font, "No palettes for this schematic",
                     this.width / 2, this.height / 2 - 6, GuiColors.TEXT_SECONDARY);
             graphics.drawCenteredString(this.font, "Create palettes on schematicraft.com",
@@ -147,15 +151,29 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
         super.render(graphics, mouseX, mouseY, partialTick);
     }
 
-    private void failLoad(String reason) {
-        statusText = reason;
-        LOGGER.warn("Palette load failed: {}", reason);
-        applyButton.setMessage(Component.literal("Download with Palette"));
-        applyButton.active = true;
+    @Override
+    public void loadStarted() {
+        statusText = "";
+        downloadFailed = false;
+        updateButtons();
     }
 
     @Override
-    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+    public void loadStopped() {
+        updateButtons();
+    }
+
+    @Override
+    public void loadRefused(String reason) {
+        statusText = reason;
+        updateButtons();
+    }
+
+    @Override
+    public void loadFailed(String reason) {
+        statusText = reason;
+        downloadFailed = true;
+        updateButtons();
     }
 
     private void renderHeader(GuiGraphics graphics) {
@@ -163,9 +181,7 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
         graphics.fill(0, HEADER_H - 1, this.width, HEADER_H, GuiColors.BORDER_SEPARATOR);
 
         String title = "Palettes for: " + (schematic.title() != null ? schematic.title() : "Untitled");
-        graphics.drawString(this.font, title, CARD_PADDING, 6, GuiColors.SELECTED, false);
-        graphics.drawString(this.font, "Select a palette, then download", CARD_PADDING, 18,
-                GuiColors.TEXT_DIM, false);
+        graphics.drawString(this.font, title, CARD_PADDING, (HEADER_H - this.font.lineHeight) / 2, GuiColors.SELECTED, false);
     }
 
     private void renderPaletteGrid(GuiGraphics graphics, int mouseX, int mouseY) {
@@ -173,6 +189,7 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
 
         int y = gridTop + CARD_PADDING - scrollOffset;
 
+        List<PaletteEntry> palettes = fetch.palettes();
         for (int i = 0; i < palettes.size(); i++) {
             int col = i % COLS;
             int cardX = CARD_PADDING + col * (cardW + CARD_GAP);
@@ -230,9 +247,11 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (mouseY >= gridTop && mouseY < gridBottom && button == 0) {
             int clickedIndex = getCardIndexAt(mouseX, mouseY);
-            if (clickedIndex >= 0 && clickedIndex < palettes.size()) {
+            if (clickedIndex >= 0 && clickedIndex < fetch.palettes().size()) {
                 selectedIndex = clickedIndex;
-                applyButton.active = true;
+                downloadFailed = false;
+                clearFocus();
+                updateButtons();
                 return true;
             }
         }
@@ -249,80 +268,20 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
     }
 
     @Override
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+    boolean handleKey(int keyCode) {
         if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
-            Minecraft.getInstance().setScreen(new LibraryScreen(journey));
+            goBack();
             return true;
         }
-        if (keyCode == GLFW.GLFW_KEY_ENTER && selectedIndex >= 0) {
+        if (isEnter(keyCode) && selectedIndex >= 0 && !(getFocused() instanceof Button)) {
             downloadWithPalette();
             return true;
         }
-        return super.keyPressed(keyCode, scanCode, modifiers);
+        return false;
     }
 
-    @Override
-    public boolean isPauseScreen() { return false; }
-
     private void downloadWithPalette() {
-        if (selectedIndex < 0 || selectedIndex >= palettes.size()) return;
-        if (!targetDevice.isAvailable()) return;
-
-        PaletteEntry palette = palettes.get(selectedIndex);
-        LOGGER.info("Downloading schematic {} with palette {}", schematic.id(), palette.id());
-
-        long session = ClientAccount.session().generation();
-        statusText = "";
-        applyButton.active = false;
-        applyButton.setMessage(Component.literal("Downloading..."));
-
-        SchematiCraftAPIWrapper.get().downloadSchematicWithPalette(
-                        schematic.id(), palette.id(),
-                        targetDevice.getDownloadFormat(), targetDevice.getDownloadEditor())
-                .thenAccept(result -> {
-            Minecraft.getInstance().execute(() -> {
-                try {
-                    if (!ClientAccount.session().isCurrent(session)) {
-                        java.nio.file.Files.deleteIfExists(result.file);
-                        return;
-                    }
-                    byte[] data = java.nio.file.Files.readAllBytes(result.file);
-                    java.nio.file.Files.deleteIfExists(result.file);
-
-                    var handler = LibraryScreen.getLoadHandler(targetDevice);
-                    if (handler == null) {
-                        failLoad("Loading is not available for "
-                                + targetDevice.getDisplayName());
-                        return;
-                    }
-                    String name = schematic.title() != null
-                            ? schematic.title() : "schematic";
-                    var loadResult = handler.load(targetDevice, data, name);
-                    if (loadResult.success()) {
-                        if (loadResult.confirmed()) {
-                            SchematiCraftAPIWrapper.get()
-                                    .submitSuccessFeedback(result.downloadId);
-                        }
-                        journey.returnToOrigin();
-                    } else {
-                        failLoad(loadResult.reason() != null
-                                ? loadResult.reason()
-                                : "Could not load into " + targetDevice.getDisplayName());
-                    }
-                } catch (Exception e) {
-                    LOGGER.error("Palette download load failed", e);
-                    applyButton.setMessage(Component.literal("Error"));
-                    applyButton.active = true;
-                }
-            });
-        }).exceptionally(ex -> {
-            Minecraft.getInstance().execute(() -> {
-                LOGGER.warn("Palette download failed: {}", SchematiCraftAPIWrapper.rootMessage(ex));
-                applyButton.setMessage(Component.literal("Download failed"));
-                applyButton.active = true;
-            });
-            return null;
-        });
+        loader.start(schematic, fetch.palettes().get(selectedIndex).id());
     }
 
     private int getCardIndexAt(double mouseX, double mouseY) {
@@ -338,7 +297,7 @@ public class PaletteScreen extends Screen implements SchematicraftScreen {
     }
 
     private void recomputeScroll() {
-        int rows = (palettes.size() + COLS - 1) / COLS;
+        int rows = (fetch.palettes().size() + COLS - 1) / COLS;
         int contentH = rows * (cardH + CARD_GAP) + CARD_PADDING * 2;
         int viewH = gridBottom - gridTop;
         maxScroll = Math.max(0, contentH - viewH);

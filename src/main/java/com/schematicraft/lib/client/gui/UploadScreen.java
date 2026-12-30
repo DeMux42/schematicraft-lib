@@ -3,229 +3,400 @@ package com.schematicraft.lib.client.gui;
 import com.mojang.logging.LogUtils;
 import com.schematicraft.lib.client.CameraMode;
 import com.schematicraft.lib.client.ClientAccount;
+import com.schematicraft.lib.core.ApiFailure;
+import com.schematicraft.lib.core.CameraSession;
 import com.schematicraft.lib.core.LibraryState;
+import com.schematicraft.lib.core.PngFile;
+import com.schematicraft.lib.core.UploadDesk;
+import com.schematicraft.lib.core.UploadDraft;
+import com.schematicraft.lib.core.UploadOutcome;
+import com.schematicraft.lib.core.UploadRequest;
+import com.schematicraft.lib.core.UploadSender;
 import com.schematicraft.lib.network.SchematiCraftAPIWrapper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 
+import javax.annotation.Nullable;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
-public class UploadScreen extends Screen implements SchematicraftScreen {
+public class UploadScreen extends DialogScreen {
     private static final Logger LOGGER = LogUtils.getLogger();
+
+    static final UploadDesk<UploadSource> DESK = new UploadDesk<>();
+    private static final UploadSender<UploadSource> SENDER = new UploadSender<>(
+            DESK, ClientAccount.session(),
+            task -> Minecraft.getInstance().execute(task), new Outcomes());
 
     private static final int FIELD_W = 240;
     private static final int ROW_H = 22;
+    private static final int SHOT_BTN_W = 22;
+    private static final int SHOT_GAP = 2;
+    private static final int LINE_H = 11;
+    private static final int SOURCE_REFRESH_TICKS = 10;
 
-    private final UploadSource source;
     private final EditorJourney journey;
-    private final List<UploadSource.Candidate> candidates;
+    private final UploadDraft<UploadSource> draft = DESK.draft();
 
-    private int candidateIndex = 0;
-    private int bundleIndex = 0;
-    private final List<Path> images = new ArrayList<>();
+    private List<UploadSource.Candidate> candidates = List.of();
+    private boolean buildAvailable;
+    private int sourceRefreshIn;
+    private final Set<Path> unreadable = new HashSet<>();
+    private boolean titleMissing;
+    @Nullable private PopupMenu popup;
 
     private EditBox titleField;
     private EditBox descField;
-    private Button candidateButton;
+    private Button buildButton;
     private Button bundleButton;
-    private Button saveButton;
+    private Button cameraButton;
+    private final List<Button> shotButtons = new ArrayList<>();
+    private Button uploadButton;
 
-    private String statusText = "";
-    private int statusColor = GuiColors.TEXT_DIM;
-    private boolean uploading = false;
+    private record Status(String text, int color) {}
 
-    private static final int DROP_ROW_H = 14;
-    private static final int DROP_MAX_ROWS = 8;
-    private boolean dropdownOpen = false;
-    private int dropdownX, dropdownY;
-    private int dropdownScroll = 0;
+    private record DraftShots(UploadDraft<UploadSource> draft, EditorJourney journey)
+            implements CameraSession.Destination {
+        @Override
+        public int count() {
+            return draft.images().size();
+        }
 
-    private static boolean pendingReopen = false;
-    private static List<Path> pendingImages = null;
-    private static String pendingTitle = null;
-    private static String pendingDesc = null;
-    private static int pendingCandidateIndex = 0;
-    private static int pendingBundleIndex = 0;
+        @Override
+        public void add(Path screenshot) {
+            draft.addImage(screenshot);
+        }
 
-    public UploadScreen(UploadSource source, EditorJourney journey) {
+        @Override
+        public void finished() {
+            Minecraft.getInstance().setScreen(new UploadScreen(journey));
+        }
+
+        @Override
+        public void interrupted() {
+            if (!draft.isChanged()) return;
+            Minecraft.getInstance().gui.getChat()
+                    .addMessage(Component.literal(Words.CAMERA_CLOSED));
+        }
+    }
+
+    private static final class Outcomes implements UploadSender.Host<UploadSource> {
+        @Override
+        public void uploaded(UploadDraft<UploadSource> sent, UploadRequest request,
+                             UploadOutcome outcome) {
+            SchematiCraftAPIWrapper.get().refreshLibrary();
+            switch (outcome) {
+                case SAVED -> LibraryScreen.announce(
+                        Words.UPLOADED + request.title(), GuiColors.SUCCESS);
+                case DUPLICATE -> LibraryScreen.announce(
+                        Words.DUPLICATE + request.title(), GuiColors.WARNING);
+                case SAVED_WITHOUT_BUNDLE -> LibraryScreen.announce(
+                        Words.BUNDLE_MISSED, GuiColors.WARNING);
+            }
+            UploadScreen form = openFormFor(sent);
+            if (form != null) form.leave();
+        }
+
+        @Override
+        public void failed(UploadDraft<UploadSource> kept, Throwable failure) {
+            LOGGER.warn("Upload failed", failure);
+            String refusal = ApiFailure.uploadRefusal(failure);
+            String words = refusal != null ? refusal : Words.UPLOAD_FAILED;
+            kept.sendingFailed(words);
+            if (openFormFor(kept) == null) LibraryScreen.announce(words, GuiColors.ERROR);
+        }
+
+        @Nullable
+        private static UploadScreen openFormFor(UploadDraft<UploadSource> draft) {
+            return Minecraft.getInstance().screen instanceof UploadScreen form
+                    && form.draft == draft ? form : null;
+        }
+    }
+
+    private UploadScreen(EditorJourney journey) {
         super(Component.literal("Upload Build"));
-        this.source = source;
-        this.journey = journey;
-        this.candidates = new ArrayList<>(source.listCandidates());
+        this.journey = journey.resolveLive();
+    }
+
+    static void open(EditorJourney journey, @Nullable String bundleId) {
+        if (!DESK.holdsWork()) {
+            DESK.startOver(preferredBuild(journey.uploadSource()), bundleId);
+        }
+        Minecraft.getInstance().setScreen(new UploadScreen(journey));
+    }
+
+    @Nullable
+    private static UploadDraft.Build<UploadSource> preferredBuild(@Nullable UploadSource source) {
+        String id = source == null ? null : source.preferredCandidateId();
+        if (id == null) return null;
+        return source.listCandidates().stream()
+                .filter(candidate -> candidate.id().equals(id))
+                .findFirst().map(candidate -> buildOf(source, candidate)).orElse(null);
+    }
+
+    private static UploadDraft.Build<UploadSource> buildOf(UploadSource source,
+                                                           UploadSource.Candidate candidate) {
+        return new UploadDraft.Build<>(source, candidate.id(), candidate.label());
     }
 
     @Override
     protected void init() {
-        super.init();
-
-        if (pendingReopen) {
-            pendingReopen = false;
-            if (pendingImages != null) images.addAll(pendingImages);
-            candidateIndex = Math.min(pendingCandidateIndex, Math.max(0, candidates.size() - 1));
-            bundleIndex = pendingBundleIndex;
-            pendingImages = null;
-        }
-
-        int centerX = this.width / 2;
-        int x = centerX - FIELD_W / 2;
+        popup = null;
+        shotButtons.clear();
+        int x = (this.width - FIELD_W) / 2;
         int y = 50;
 
-        titleField = new EditBox(this.font, x, y, FIELD_W, 18, Component.literal(""));
-        titleField.setMaxLength(200);
-        titleField.setHint(Component.literal("Title (required)"));
-        if (pendingTitle != null) {
-            titleField.setValue(pendingTitle);
-            pendingTitle = null;
-        } else if (!candidates.isEmpty()) {
-            titleField.setValue("");
-        }
-        this.addRenderableWidget(titleField);
-        this.setInitialFocus(titleField);
+        titleField = textField(x, y, 200, "Title (required)", draft.title());
+        titleField.setResponder(text -> {
+            draft.setTitle(text);
+            titleMissing = false;
+        });
         y += ROW_H;
 
-        descField = new EditBox(this.font, x, y, FIELD_W, 18, Component.literal(""));
-        descField.setMaxLength(500);
-        descField.setHint(Component.literal("Description (optional)"));
-        if (pendingDesc != null) {
-            descField.setValue(pendingDesc);
-            pendingDesc = null;
-        }
-        this.addRenderableWidget(descField);
+        descField = textField(x, y, 500, "Description (optional)", draft.description());
+        descField.setResponder(draft::setDescription);
         y += ROW_H + 4;
 
-        candidateButton = Button.builder(Component.literal(candidateLabel()),
-                b -> {
-                    if (candidates.size() > 1) {
-                        candidateIndex = (candidateIndex + 1) % candidates.size();
-                        b.setMessage(Component.literal(candidateLabel()));
-                    }
-                })
-                .bounds(x, y, FIELD_W, 18).build();
-        candidateButton.active = candidates.size() > 1;
-        this.addRenderableWidget(candidateButton);
+        buildButton = button(x, y, FIELD_W, 18, b -> openBuildPopup());
+        y += ROW_H;
+        bundleButton = button(x, y, FIELD_W, 18, b -> openBundlePopup());
         y += ROW_H;
 
-        bundleButton = Button.builder(Component.literal(bundleLabel() + " \u25be"),
-                b -> setDropdownOpen(!dropdownOpen))
-                .bounds(x, y, FIELD_W, 18).build();
-        this.addRenderableWidget(bundleButton);
-        dropdownX = x;
-        dropdownY = y + 18;
-        y += ROW_H;
-
-        String camLabel = images.isEmpty()
-                ? "Take screenshots"
-                : images.size() + (images.size() == 1 ? " screenshot" : " screenshots");
-        this.addRenderableWidget(Button.builder(Component.literal(camLabel),
-                b -> enterCameraMode())
-                .bounds(x, y, FIELD_W, 18).build());
+        List<Path> images = draft.images();
+        int shotsW = images.size() * (SHOT_BTN_W + SHOT_GAP);
+        cameraButton = button(x, y, FIELD_W - shotsW, 18,
+                b -> CameraMode.start(new DraftShots(draft, journey)));
+        int shotX = x + FIELD_W - shotsW + SHOT_GAP;
+        for (Path image : images) {
+            Button shot = button(shotX, y, SHOT_BTN_W, 18, b -> removeImage(image));
+            shot.setTooltip(Tooltip.create(Component.literal(Words.REMOVE_SCREENSHOT)));
+            shotButtons.add(shot);
+            shotX += SHOT_BTN_W + SHOT_GAP;
+        }
         y += ROW_H + 6;
 
-        saveButton = Button.builder(Component.literal("Upload"), b -> doUpload())
-                .bounds(x, y, FIELD_W / 2 - 2, 20).build();
-        this.addRenderableWidget(saveButton);
+        uploadButton = button(x, y, FIELD_W / 2 - 2, 20, b -> upload());
+        button(x + FIELD_W / 2 + 2, y, FIELD_W / 2 - 2, 20, b -> cancel())
+                .setMessage(Component.literal("Cancel"));
 
-        this.addRenderableWidget(Button.builder(Component.literal("Cancel"),
-                b -> Minecraft.getInstance().setScreen(new LibraryScreen(journey)))
-                .bounds(x + FIELD_W / 2 + 2, y, FIELD_W / 2 - 2, 20).build());
+        findUnreadableImages();
+        refreshSource();
+        updateControls();
+    }
 
-        if (candidates.isEmpty()) {
-            saveButton.active = false;
-            statusText = source.emptyHint();
-            statusColor = GuiColors.WARNING;
+    private EditBox textField(int x, int y, int maxLength, String hint, String value) {
+        EditBox field = new EditBox(this.font, x, y, FIELD_W, 18, Component.literal(hint));
+        field.setMaxLength(maxLength);
+        field.setHint(Component.literal(hint));
+        field.setValue(value);
+        return this.addRenderableWidget(field);
+    }
+
+    private Button button(int x, int y, int w, int h, Button.OnPress press) {
+        return this.addRenderableWidget(
+                Button.builder(Component.empty(), press).bounds(x, y, w, h).build());
+    }
+
+    @Override
+    protected void setInitialFocus() {
+        this.setInitialFocus(titleField);
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (draft != DESK.draft()) {
+            leave();
+            return;
+        }
+        if (--sourceRefreshIn <= 0) refreshSource();
+        updateControls();
+    }
+
+    private void refreshSource() {
+        sourceRefreshIn = SOURCE_REFRESH_TICKS;
+        UploadSource source = journey.uploadSource();
+        candidates = source == null ? List.of() : source.listCandidates();
+        UploadDraft.Build<UploadSource> build = draft.build();
+        buildAvailable = build != null && build.source().stillUploadable(build.id());
+    }
+
+    private void findUnreadableImages() {
+        unreadable.clear();
+        for (Path image : draft.images()) {
+            if (!PngFile.isComplete(image)) unreadable.add(image);
         }
     }
 
-    private String candidateLabel() {
-        if (candidates.isEmpty()) return "Nothing to upload";
-        UploadSource.Candidate c = candidates.get(candidateIndex);
-        String label = c.label();
-        if (c.detail() != null) label += "  " + c.detail();
-        if (candidates.size() > 1) {
-            label += "  (" + (candidateIndex + 1) + "/" + candidates.size() + ")";
+    private boolean isBundleKnown() {
+        return LibraryState.get().findBundleOption(draft.bundleId()) != null;
+    }
+
+    private boolean canUpload() {
+        return !draft.isSending() && buildAvailable && unreadable.isEmpty() && isBundleKnown();
+    }
+
+    private void updateControls() {
+        boolean editable = !draft.isSending();
+        titleField.setEditable(editable);
+        descField.setEditable(editable);
+        buildButton.active = editable && (!candidates.isEmpty() || buildAvailable);
+        buildButton.setMessage(Component.literal(buildLabel() + " \u25be"));
+        bundleButton.active = editable;
+        bundleButton.setMessage(Component.literal(bundleLabel() + " \u25be"));
+
+        List<Path> images = draft.images();
+        cameraButton.active = editable;
+        cameraButton.setMessage(Component.literal(images.isEmpty() ? Words.TAKE_SCREENSHOTS
+                : images.size() + (images.size() == 1 ? " screenshot" : " screenshots")));
+        for (int i = 0; i < shotButtons.size(); i++) {
+            shotButtons.get(i).active = editable;
+            shotButtons.get(i).setMessage(Component.literal(
+                    (unreadable.contains(images.get(i)) ? "\u00a7c" : "") + (i + 1) + " \u00d7"));
         }
-        return label;
+
+        uploadButton.active = canUpload();
+        uploadButton.setMessage(Component.literal(
+                draft.failure() != null ? Words.RETRY : "Upload"));
+    }
+
+    private String buildLabel() {
+        UploadDraft.Build<UploadSource> build = draft.build();
+        if (build == null) return Words.CHOOSE_BUILD;
+        return candidates.stream()
+                .filter(candidate -> candidate.id().equals(build.id()))
+                .findFirst().map(UploadScreen::describe).orElse(build.label());
+    }
+
+    private static String describe(UploadSource.Candidate candidate) {
+        return candidate.detail() == null ? candidate.label()
+                : candidate.label() + "  " + candidate.detail();
     }
 
     private String bundleLabel() {
-        List<LibraryState.BundleOption> opts = LibraryState.get().getBundleOptions();
-        if (opts.isEmpty() || bundleIndex >= opts.size()) return "Bundle: Unbundled";
-        return "Bundle: " + opts.get(bundleIndex).name();
+        LibraryState.BundleOption option =
+                LibraryState.get().findBundleOption(draft.bundleId());
+        return option == null ? Words.CHOOSE_BUNDLE : "Bundle: " + option.name();
     }
 
-    private void enterCameraMode() {
-        pendingReopen = true;
-        pendingImages = new ArrayList<>(images);
-        pendingTitle = titleField.getValue();
-        pendingDesc = descField.getValue();
-        pendingCandidateIndex = candidateIndex;
-        pendingBundleIndex = bundleIndex;
-
-        this.minecraft.setScreen(null);
-        CameraMode.start(pendingImages, () ->
-                Minecraft.getInstance().execute(() ->
-                        Minecraft.getInstance().setScreen(new UploadScreen(source, journey))));
+    private void openBuildPopup() {
+        refreshSource();
+        UploadDraft.Build<UploadSource> bound = draft.build();
+        List<PopupMenu.Row> rows = new ArrayList<>();
+        int selected = 0;
+        boolean boundIsListed = false;
+        for (UploadSource.Candidate candidate : candidates) {
+            boolean isBound = bound != null && bound.id().equals(candidate.id());
+            if (isBound) {
+                selected = rows.size();
+                boundIsListed = true;
+            }
+            UploadDraft.Build<UploadSource> build = buildOf(journey.uploadSource(), candidate);
+            rows.add(row(describe(candidate), isBound, () -> pickBuild(build)));
+        }
+        if (buildAvailable && !boundIsListed) {
+            rows.add(0, row(bound.label(), true, () -> { }));
+        }
+        if (!rows.isEmpty()) popup = new PopupMenu(buildButton, this.height, rows, selected);
     }
 
-    private void doUpload() {
-        if (dropdownOpen) return;
-        if (uploading || candidates.isEmpty()) return;
+    private void openBundlePopup() {
+        List<PopupMenu.Row> rows = new ArrayList<>();
+        int selected = 0;
+        for (LibraryState.BundleOption option : LibraryState.get().getBundleOptions()) {
+            boolean isChosen = Objects.equals(option.id(), draft.bundleId());
+            if (isChosen) selected = rows.size();
+            rows.add(row(option.name(), isChosen, () -> draft.setBundleId(option.id())));
+        }
+        rows.add(new PopupMenu.Row("+ New bundle", GuiColors.INFO,
+                () -> Minecraft.getInstance().setScreen(
+                        new NewBundleScreen(this, draft::setBundleId))));
+        popup = new PopupMenu(bundleButton, this.height, rows, selected);
+    }
 
-        String title = titleField.getValue().trim();
-        if (title.isEmpty()) {
-            statusText = "Title required";
-            statusColor = GuiColors.ERROR;
+    private static PopupMenu.Row row(String label, boolean chosen, Runnable pick) {
+        return new PopupMenu.Row(label,
+                chosen ? GuiColors.SELECTED : GuiColors.TEXT_PRIMARY, pick);
+    }
+
+    private void pickBuild(UploadDraft.Build<UploadSource> picked) {
+        if (DESK.pick(picked)) {
+            refreshSource();
             return;
         }
-
-        List<LibraryState.BundleOption> opts = LibraryState.get().getBundleOptions();
-        String bundleId = bundleIndex < opts.size() ? opts.get(bundleIndex).id() : null;
-
-        long session = ClientAccount.session().generation();
-        uploading = true;
-        saveButton.active = false;
-        statusText = "Uploading...";
-        statusColor = GuiColors.INFO;
-
-        source.upload(candidates.get(candidateIndex).id(), title,
-                        descField.getValue().trim(), bundleId, new ArrayList<>(images))
-                .thenAccept(isDuplicate -> Minecraft.getInstance().execute(() -> {
-                    uploading = false;
-                    String outcome = isDuplicate
-                            ? "Already in your library, skipped: " + title
-                            : "Uploaded: " + title;
-                    int outcomeColor = isDuplicate ? GuiColors.WARNING : GuiColors.SUCCESS;
-                    if (!ClientAccount.session().isCurrent(session)) {
-                        statusText = outcome;
-                        statusColor = outcomeColor;
-                        return;
+        Minecraft.getInstance().setScreen(new DiscardDraftScreen(
+                () -> Minecraft.getInstance().setScreen(this),
+                () -> {
+                    if (draft == DESK.draft()) {
+                        DESK.startOver(picked, draft.startingBundleId());
                     }
+                    Minecraft.getInstance().setScreen(new UploadScreen(journey));
+                }));
+    }
 
-                    LibraryScreen.queueStatus(outcome, outcomeColor, 4000);
+    private void removeImage(Path image) {
+        draft.removeImage(image);
+        this.rebuildWidgets();
+    }
 
-                    clearDraft();
+    private void upload() {
+        titleMissing = draft.title().isBlank();
+        findUnreadableImages();
+        refreshSource();
+        if (!titleMissing && canUpload()) {
+            SENDER.send(draft, draft.build().source()::submit);
+        }
+        updateControls();
+    }
 
-                    SchematiCraftAPIWrapper.get().refreshLibrary();
-                    Minecraft.getInstance().setScreen(new LibraryScreen(journey));
-                }))
-                .exceptionally(ex -> {
-                    Minecraft.getInstance().execute(() -> {
-                        uploading = false;
-                        saveButton.active = true;
-                        statusText = "Upload failed: " + SchematiCraftAPIWrapper.rootMessage(ex);
-                        statusColor = GuiColors.ERROR;
-                        LOGGER.warn("Upload failed", ex);
-                    });
-                    return null;
-                });
+    private void cancel() {
+        if (draft.isSending() || !draft.isChanged()) {
+            leave();
+            return;
+        }
+        Minecraft.getInstance().setScreen(new DiscardDraftScreen(this::leave, () -> {
+            if (draft == DESK.draft()) DESK.clear();
+            leave();
+        }));
+    }
+
+    private void leave() {
+        Minecraft.getInstance().setScreen(new LibraryScreen(journey));
+    }
+
+    @Nullable
+    private Status status() {
+        if (draft.isSending()) return new Status("Uploading...", GuiColors.INFO);
+        if (draft.build() == null && candidates.isEmpty()) {
+            UploadSource source = journey.uploadSource();
+            return new Status(source == null ? Words.NO_UPLOAD_SOURCE : source.emptyHint(),
+                    GuiColors.WARNING);
+        }
+        if (draft.build() != null && !buildAvailable) {
+            return new Status(Words.BUILD_UNAVAILABLE, GuiColors.WARNING);
+        }
+        if (!unreadable.isEmpty()) {
+            return new Status(Words.UNREADABLE_SCREENSHOT, GuiColors.ERROR);
+        }
+        if (titleMissing) return new Status("Title required", GuiColors.ERROR);
+        return draft.failure() == null ? null : new Status(draft.failure(), GuiColors.ERROR);
+    }
+
+    private String heading() {
+        UploadSource source = draft.build() != null
+                ? draft.build().source() : journey.uploadSource();
+        return source == null ? "Upload build" : "Upload from " + source.displayName();
     }
 
     @Override
@@ -234,190 +405,80 @@ public class UploadScreen extends Screen implements SchematicraftScreen {
 
         graphics.fill(0, 0, this.width, 30, GuiColors.PANEL_BG);
         graphics.fill(0, 29, this.width, 30, GuiColors.BORDER_SEPARATOR);
-        graphics.drawString(this.font, "Upload from " + source.displayName(), 8, 6,
-                GuiColors.SELECTED, false);
+        graphics.drawString(this.font, heading(), 8, 6, GuiColors.SELECTED, false);
         graphics.drawString(this.font, "Shared publicly only if you choose to on the website",
                 8, 18, GuiColors.TEXT_DIM, false);
 
-        super.render(graphics, mouseX, mouseY, partialTick);
+        boolean covered = popup != null;
+        super.render(graphics, covered ? -1 : mouseX, covered ? -1 : mouseY, partialTick);
 
-        if (!statusText.isEmpty()) {
-            graphics.drawCenteredString(this.font, statusText,
-                    this.width / 2, this.height - 30, statusColor);
-        }
-
-        renderDropdown(graphics, mouseX, mouseY);
-    }
-
-    private void setDropdownOpen(boolean open) {
-        dropdownOpen = open;
-        if (!open) dropdownScroll = 0;
-        for (var child : this.children()) {
-            if (child instanceof Button b && b != bundleButton) {
-                b.active = !open;
+        Status status = status();
+        if (status != null) {
+            int y = uploadButton.getBottom() + 8;
+            for (FormattedCharSequence line : this.font.split(
+                    Component.literal(status.text()), this.width - 16)) {
+                graphics.drawCenteredString(this.font, line, this.width / 2, y, status.color());
+                y += LINE_H;
             }
         }
-        if (!open && uploading && saveButton != null) {
-            saveButton.active = false;
-        }
-        if (!open && candidateButton != null) {
-            candidateButton.active = candidates.size() > 1;
-        }
+        if (popup != null) popup.render(graphics, this.font);
     }
 
-    private List<String> dropdownRows() {
-        List<String> rows = new ArrayList<>();
-        for (LibraryState.BundleOption opt : LibraryState.get().getBundleOptions()) {
-            rows.add(opt.name());
-        }
-        rows.add("+ New bundle");
-        return rows;
+    private void closePopupAndPick(int row) {
+        PopupMenu closing = popup;
+        popup = null;
+        if (row >= 0) closing.pick(row);
+        updateControls();
     }
 
-    private void renderDropdown(GuiGraphics graphics, int mouseX, int mouseY) {
-        if (!dropdownOpen) return;
-
-        List<String> rows = dropdownRows();
-        int visible = Math.min(rows.size(), DROP_MAX_ROWS);
-        int h = visible * DROP_ROW_H + 2;
-
-        graphics.flush();
-        graphics.pose().pushPose();
-        graphics.pose().translate(0, 0, 300);
-
-        graphics.fill(dropdownX, dropdownY, dropdownX + FIELD_W, dropdownY + h,
-                GuiColors.BOTTOM_BAR_BG);
-        drawBorder(graphics, dropdownX, dropdownY, FIELD_W, h, GuiColors.BORDER_SEPARATOR);
-
-        for (int i = 0; i < visible; i++) {
-            int rowIdx = i + dropdownScroll;
-            if (rowIdx >= rows.size()) break;
-
-            int rowY = dropdownY + 1 + i * DROP_ROW_H;
-            boolean hovered = isOver(mouseX, mouseY, dropdownX, rowY, FIELD_W, DROP_ROW_H);
-            boolean isCreateRow = rowIdx == rows.size() - 1;
-            boolean isSelected = !isCreateRow && rowIdx == bundleIndex;
-
-            if (hovered) {
-                graphics.fill(dropdownX + 1, rowY, dropdownX + FIELD_W - 1,
-                        rowY + DROP_ROW_H, GuiColors.TILE_HOVER_BG);
-            }
-
-            int color = isCreateRow ? GuiColors.INFO
-                    : (isSelected ? GuiColors.SELECTED : GuiColors.TEXT_PRIMARY);
-            graphics.drawString(this.font, rows.get(rowIdx),
-                    dropdownX + 4, rowY + 3, color, false);
-        }
-
-        if (rows.size() > DROP_MAX_ROWS) {
-            graphics.drawString(this.font, "\u00a78scroll",
-                    dropdownX + FIELD_W - 30, dropdownY + h - 10, GuiColors.TEXT_DIM, false);
-        }
-
-        graphics.flush();
-        graphics.pose().popPose();
-    }
-
-    private static boolean isOver(int mouseX, int mouseY, int x, int y, int w, int h) {
-        return mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h;
-    }
-
-    private static void drawBorder(GuiGraphics graphics, int x, int y, int w, int h, int color) {
-        graphics.fill(x, y, x + w, y + 1, color);
-        graphics.fill(x, y + h - 1, x + w, y + h, color);
-        graphics.fill(x, y, x + 1, y + h, color);
-        graphics.fill(x + w - 1, y, x + w, y + h, color);
+    @Override
+    public void mouseMoved(double mouseX, double mouseY) {
+        if (popup != null) popup.hover(mouseX, mouseY);
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (dropdownOpen) {
-            List<String> rows = dropdownRows();
-            int visible = Math.min(rows.size(), DROP_MAX_ROWS);
-
-            for (int i = 0; i < visible; i++) {
-                int rowIdx = i + dropdownScroll;
-                if (rowIdx >= rows.size()) break;
-                int rowY = dropdownY + 1 + i * DROP_ROW_H;
-                if (isOver((int) mouseX, (int) mouseY, dropdownX, rowY, FIELD_W, DROP_ROW_H)) {
-                    setDropdownOpen(false);
-                    if (rowIdx == rows.size() - 1) {
-                        openNewBundle();
-                    } else {
-                        bundleIndex = rowIdx;
-                        bundleButton.setMessage(Component.literal(bundleLabel() + " \u25be"));
-                    }
-                    return true;
-                }
-            }
-            setDropdownOpen(false);
-            return true;
-        }
-        return super.mouseClicked(mouseX, mouseY, button);
+        if (popup == null) return super.mouseClicked(mouseX, mouseY, button);
+        closePopupAndPick(popup.rowAt(mouseX, mouseY));
+        return true;
     }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (dropdownOpen) {
-            List<String> rows = dropdownRows();
-            int maxScroll = Math.max(0, rows.size() - DROP_MAX_ROWS);
-            dropdownScroll = Math.max(0,
-                    Math.min(maxScroll, dropdownScroll - (int) Math.signum(scrollY)));
-            return true;
-        }
-        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+        if (popup == null) return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+        popup.scroll(-(int) Math.signum(scrollY));
+        popup.hover(mouseX, mouseY);
+        return true;
     }
 
-    private void openNewBundle() {
-        pendingReopen = true;
-        pendingImages = new ArrayList<>(images);
-        pendingTitle = titleField.getValue();
-        pendingDesc = descField.getValue();
-        pendingCandidateIndex = candidateIndex;
-        pendingBundleIndex = bundleIndex;
-
-        Minecraft.getInstance().setScreen(new NewBundleScreen(new UploadScreen(source, journey), id -> {
-            List<LibraryState.BundleOption> opts = LibraryState.get().getBundleOptions();
-            for (int i = 0; i < opts.size(); i++) {
-                if (id.equals(opts.get(i).id())) {
-                    pendingBundleIndex = i;
-                    break;
-                }
+    @Override
+    boolean handleKey(int keyCode) {
+        if (popup != null) {
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                popup = null;
+            } else if (isEnter(keyCode)) {
+                closePopupAndPick(popup.highlighted());
+            } else {
+                popup.moveHighlight(keyCode);
             }
-        }));
-    }
-
-    @Override
-    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-    }
-
-    @Override
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+            return true;
+        }
         if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
-            Minecraft.getInstance().setScreen(new LibraryScreen(journey));
+            leave();
             return true;
         }
-        if ((keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER)
-                && titleField != null && titleField.isFocused()) {
-            doUpload();
+        if (isEnter(keyCode) && titleField.isFocused()) {
+            upload();
             return true;
         }
-        return super.keyPressed(keyCode, scanCode, modifiers);
+        return false;
     }
-
-    @Override
-    public boolean isPauseScreen() { return false; }
 
     public static void clearPendingState() {
         ClientAccount.session().end();
     }
 
     public static void clearDraft() {
-        pendingReopen = false;
-        pendingImages = null;
-        pendingTitle = null;
-        pendingDesc = null;
-        pendingCandidateIndex = 0;
-        pendingBundleIndex = 0;
+        DESK.clear();
     }
 }

@@ -81,6 +81,18 @@ public class ApiJsonParser {
         return str(root, "id");
     }
 
+    public static UploadOutcome parseUpload(String json, String requestedBundleId) {
+        JsonObject saved;
+        try {
+            saved = JsonParser.parseString(json).getAsJsonObject();
+        } catch (JsonParseException | IllegalStateException e) {
+            return UploadOutcome.SAVED;
+        }
+        if (boolVal(saved, "isDuplicate")) return UploadOutcome.DUPLICATE;
+        return requestedBundleId == null || requestedBundleId.equals(str(saved, "bundleId"))
+                ? UploadOutcome.SAVED : UploadOutcome.SAVED_WITHOUT_BUNDLE;
+    }
+
     private static JsonArray requiredArray(JsonObject root, String key) {
         JsonElement value = root.get(key);
         if (value == null || !value.isJsonArray()) {

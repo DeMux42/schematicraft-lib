@@ -7,12 +7,12 @@ import com.schematicraft.lib.client.ThumbnailCache;
 import com.schematicraft.lib.config.ModConfig;
 import com.schematicraft.lib.core.ApiFailure;
 import com.schematicraft.lib.core.BundleEntry;
+import com.schematicraft.lib.core.CameraSession;
 import com.schematicraft.lib.core.DiscoverSearch;
 import com.schematicraft.lib.core.DiscoverState;
 import com.schematicraft.lib.core.DoubleClick;
 import com.schematicraft.lib.core.FocusRing;
 import com.schematicraft.lib.core.HeldKeys;
-import com.schematicraft.lib.core.IngameDownload;
 import com.schematicraft.lib.core.LibraryState;
 import com.schematicraft.lib.core.RowLayout;
 import com.schematicraft.lib.core.SchematicEntry;
@@ -21,21 +21,23 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
+import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 
 import javax.annotation.Nullable;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-public class LibraryScreen extends Screen implements SchematicraftScreen {
+public class LibraryScreen extends Screen implements SchematicraftScreen, SchematicLoader.Display {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     private static final int COLS = 8;
@@ -68,9 +70,9 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     private static final int TARGET_ICON_SIZE = 16;
     private static final int TARGET_SLOT_GAP = 9;
     private static final String PLUS_LABEL = "+";
+    private static final int TOOLTIP_WRAP_W = 220;
     private static final int SOURCE_REFRESH_TICKS = 10;
     private static final double DRAG_THRESHOLD = 3;
-    static final String RETRY_LABEL = "Press Enter to try again";
     private static final int RETRY_PAD = 12;
     private static final int RETRY_H = 20;
     private static final int FAILURE_STRIP_H = 36;
@@ -87,6 +89,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     private final GridState gridState = new GridState();
     private final EditorJourney journey;
     private final TargetDevice targetDevice;
+    private final SchematicLoader loader;
+    @Nullable private String loadBlocker;
 
     private EditBox searchField;
     private Button retryButton;
@@ -98,11 +102,29 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     private boolean uploadReady = false;
     private int sourceRefreshIn = 0;
 
-    private static boolean pendingCameraReopen = false;
-    private static List<Path> pendingCameraImages = null;
-    private static String pendingCameraSchematicId = null;
-    private static String pendingCameraSchematicTitle = null;
-    private static EditorJourney pendingCameraJourney = null;
+    private record BuildShots(String schematicId, List<Path> images, EditorJourney journey)
+            implements CameraSession.Destination {
+        @Override
+        public int count() {
+            return images.size();
+        }
+
+        @Override
+        public void add(Path screenshot) {
+            images.add(screenshot);
+        }
+
+        @Override
+        public void finished() {
+            if (!images.isEmpty()) {
+                queueStatus("Screenshots captured", GuiColors.SUCCESS, 3000);
+            }
+            Minecraft.getInstance().setScreen(new LibraryScreen(journey));
+        }
+
+        @Override
+        public void interrupted() { }
+    }
 
     private List<Component> pendingTooltip = null;
     private int tooltipX, tooltipY;
@@ -136,8 +158,9 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
 
     public LibraryScreen(EditorJourney journey) {
         super(Component.literal("Schematicraft Library"));
-        this.journey = journey;
-        this.targetDevice = journey.target();
+        this.journey = journey.resolveLive();
+        this.targetDevice = this.journey.target();
+        this.loader = new SchematicLoader(this, this.journey, this);
     }
 
     public LibraryScreen() {
@@ -176,25 +199,21 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         this.addRenderableWidget(searchField);
         this.setInitialFocus(searchField);
 
-        int retryW = this.font.width(RETRY_LABEL) + RETRY_PAD;
-        retryButton = Button.builder(Component.literal(RETRY_LABEL), b -> retryFailedRequest())
+        int retryW = this.font.width(Words.RETRY) + RETRY_PAD;
+        retryButton = Button.builder(Component.literal(Words.RETRY), b -> retryFailedRequest())
                 .bounds((this.width - retryW) / 2, 0, retryW, RETRY_H).build();
 
         if (LibraryState.get().needsLoad() && ModConfig.hasApiKey()) loadLibrary();
         gridState.setLayout(new RowLayout.Metrics(COLS, GRID_PADDING, tileSize, tileTotalH,
                 BUNDLE_HEADER_H, TILE_GAP), gridViewHeight());
-        refreshUploadReadiness();
-
-        if (pendingCameraReopen) {
-            pendingCameraReopen = false;
-            setStatus("Screenshots captured", GuiColors.SUCCESS, 3000);
-        }
+        refreshReadiness();
 
         if (handoffStatus != null) {
             setStatus(handoffStatus, handoffStatusColor, handoffStatusDurationMs);
             handoffStatus = null;
-        } else if (journey.openingNotice() != null) {
-            setStatus(journey.openingNotice(), GuiColors.WARNING, 8000);
+        } else {
+            String notice = journey.takeOpeningNotice();
+            if (notice != null) setStatus(notice, GuiColors.WARNING, 8000);
         }
     }
 
@@ -208,9 +227,16 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         handoffStatusDurationMs = durationMs;
     }
 
+    static void announce(String text, int color) {
+        if (Minecraft.getInstance().screen instanceof LibraryScreen library) {
+            library.setStatus(text, color, 4000);
+        } else {
+            queueStatus(text, color, 4000);
+        }
+    }
+
     public static void forgetAccount() {
         handoffStatus = null;
-        clearPendingCameraState();
         GridState.forgetAccount();
     }
 
@@ -219,7 +245,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         super.tick();
 
         heldKeys.keepOnly(KeysHeldAtOpen::isDown);
-        if (--sourceRefreshIn <= 0) refreshUploadReadiness();
+        if (--sourceRefreshIn <= 0) refreshReadiness();
 
         if (LibraryState.get().needsLoad() && ModConfig.hasApiKey()) loadLibrary();
         syncGrid();
@@ -232,10 +258,11 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         heldKeys = KeysHeldAtOpen.capture();
     }
 
-    private void refreshUploadReadiness() {
+    private void refreshReadiness() {
         sourceRefreshIn = SOURCE_REFRESH_TICKS;
         UploadSource source = journey.uploadSource();
         uploadReady = source != null && source.isReady();
+        loadBlocker = journey.loadBlocker();
     }
 
     private int gridViewHeight() {
@@ -372,6 +399,11 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     @Override
     public void onClose() {
         journey.returnToOrigin();
+    }
+
+    @Override
+    public void removed() {
+        loader.detach();
     }
 
     @Override
@@ -809,7 +841,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             }
         }
 
-        boolean loadEnabled = selected != null && targetDevice.isAvailable();
+        String loadRefusal = visibleLoadRefusal(selected);
+        boolean loadEnabled = loadRefusal == null && !loader.isRunning();
         int loadBg = loadEnabled ? GuiColors.BTN_PRIMARY_BG : GuiColors.BTN_BG;
         int loadBorder = loadEnabled ? GuiColors.BTN_PRIMARY_BORDER : GuiColors.BORDER_DARK;
         int loadTextColor = loadEnabled ? GuiColors.BTN_PRIMARY_TEXT : GuiColors.TEXT_DISABLED;
@@ -821,7 +854,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                 INFO_X + LOAD_BTN_W / 2, btnY + 4, loadTextColor);
 
         if (isOver(mouseX, mouseY, INFO_X, btnY, LOAD_BTN_W, ACTION_BTN_H)) {
-            if (loadEnabled) {
+            if (loadRefusal == null) {
                 scheduleTooltip(List.of(
                         Component.literal(targetDevice.getLoadButtonText()),
                         Component.literal("\u00a77" + targetDevice.getDestinationHint()),
@@ -829,27 +862,26 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                         Component.literal("\u00a78Mode: " + targetDevice.getModeLabel())
                 ), mouseX, mouseY);
             } else {
-                scheduleTooltip(List.of(
-                        Component.literal("No target device"),
-                        Component.literal("\u00a78Hold a Copy/Paste gadget or open a table")
-                ), mouseX, mouseY);
+                scheduleTooltip(wrapTooltip(loadRefusal), mouseX, mouseY);
             }
         }
 
         int uploadBtnX = INFO_X + LOAD_BTN_W + BTN_GAP;
         UploadSource uploadSource = journey.uploadSource();
-        boolean uploadEnabled = uploadReady;
+        boolean resumes = UploadScreen.DESK.holdsWork();
+        boolean uploadEnabled = resumes || uploadReady;
+        int uploadBtnW = uploadBtnW();
         int uploadBg = uploadEnabled ? GuiColors.BTN_UPLOAD_BG : GuiColors.BTN_BG;
         int uploadBorder = uploadEnabled ? GuiColors.BTN_UPLOAD_BORDER : GuiColors.BORDER_DARK;
         int uploadText = uploadEnabled ? GuiColors.BTN_UPLOAD_TEXT : GuiColors.TEXT_DISABLED;
-        graphics.fill(uploadBtnX, btnY, uploadBtnX + ACTION_BTN_W,
+        graphics.fill(uploadBtnX, btnY, uploadBtnX + uploadBtnW,
                 btnY + ACTION_BTN_H, uploadBg);
-        drawBorder(graphics, uploadBtnX, btnY, ACTION_BTN_W,
+        drawBorder(graphics, uploadBtnX, btnY, uploadBtnW,
                 ACTION_BTN_H, uploadBorder);
-        graphics.drawCenteredString(this.font, "Upload",
-                uploadBtnX + ACTION_BTN_W / 2, btnY + 4, uploadText);
+        graphics.drawCenteredString(this.font, resumes ? Words.RESUME_UPLOAD : "Upload",
+                uploadBtnX + uploadBtnW / 2, btnY + 4, uploadText);
 
-        if (isOver(mouseX, mouseY, uploadBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
+        if (!resumes && isOver(mouseX, mouseY, uploadBtnX, btnY, uploadBtnW, ACTION_BTN_H)) {
             String sourceLine = uploadSource == null
                     ? "No upload source here"
                     : (uploadEnabled ? "From " + uploadSource.displayName()
@@ -861,7 +893,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             ), mouseX, mouseY);
         }
 
-        int camBtnX = uploadBtnX + ACTION_BTN_W + BTN_GAP;
+        int camBtnX = uploadBtnX + uploadBtnW() + BTN_GAP;
         graphics.fill(camBtnX, btnY, camBtnX + ACTION_BTN_W,
                 btnY + ACTION_BTN_H, GuiColors.BTN_CAMERA_BG);
         drawBorder(graphics, camBtnX, btnY, ACTION_BTN_W,
@@ -871,9 +903,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
 
         if (isOver(mouseX, mouseY, camBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
             scheduleTooltip(List.of(
-                    Component.literal("Enter camera mode"),
-                    Component.literal("\u00a78Take screenshots for upload"),
-                    Component.literal("\u00a78Shortcut: Ctrl+K")
+                    Component.literal(Words.TAKE_SCREENSHOTS),
+                    Component.literal("\u00a78" + Words.CAMERA_SHORTCUT)
             ), mouseX, mouseY);
         }
 
@@ -904,7 +935,11 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                 case ACTION_CAMERA -> camBtnX;
                 default -> palBtnX;
             };
-            int ringW = actionFocus == ACTION_LOAD ? LOAD_BTN_W : ACTION_BTN_W;
+            int ringW = switch (actionFocus) {
+                case ACTION_LOAD -> LOAD_BTN_W;
+                case ACTION_UPLOAD -> uploadBtnW;
+                default -> ACTION_BTN_W;
+            };
             drawBorder(graphics, ringX - 1, btnY - 1, ringW + 2, ACTION_BTN_H + 2,
                     GuiColors.SELECTED);
         }
@@ -915,14 +950,15 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     private void renderTargetPanel(GuiGraphics graphics, int barY, int mouseX, int mouseY) {
         int panelX = this.width - TARGET_INFO_MARGIN;
         boolean available = targetDevice.isAvailable();
+        boolean blocked = targetDevice.isBlocked();
         UploadSource source = journey.uploadSource();
         boolean sourceReady = uploadReady;
 
-        TargetCatalog.Entry entry = available
+        TargetCatalog.Entry entry = available || blocked
                 ? TargetCatalog.get(targetDevice.getType()) : null;
-        boolean hasReceiver = entry != null && entry.hasReceiver();
+        boolean hasReceiver = available && entry.hasReceiver();
         ItemStack receiverStack = hasReceiver ? entry.receiverStack() : ItemStack.EMPTY;
-        boolean receiverReady = !receiverStack.isEmpty();
+        boolean receiverReady = !receiverStack.isEmpty() && loadBlocker == null;
 
         int iconsWidth = hasReceiver
                 ? TARGET_ICON_SIZE * 2 + TARGET_SLOT_GAP
@@ -944,12 +980,18 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                     panelX, barY + 16, color, false);
             String detail = hasReceiver
                     ? (receiverReady ? "into " + receiverStack.getHoverName().getString()
-                    : entry.receiver().emptyHint())
+                    : receiverStack.isEmpty() ? entry.receiver().emptyHint() : Words.UNAVAILABLE)
                     : targetDevice.getModeLabel();
             graphics.drawString(this.font, "\u00a78" + truncateToWidth(detail, textWidth),
                     panelX, barY + 28,
                     hasReceiver && !receiverReady ? GuiColors.WARNING : GuiColors.TEXT_DIM,
                     false);
+        } else if (blocked) {
+            graphics.drawString(this.font,
+                    truncateToWidth(targetDevice.getDisplayName(), textWidth),
+                    panelX, barY + 16, GuiColors.WARNING, false);
+            graphics.drawString(this.font, Words.UNAVAILABLE,
+                    panelX, barY + 28, GuiColors.WARNING, false);
         } else {
             graphics.drawString(this.font, "None", panelX, barY + 16,
                     GuiColors.TARGET_NONE, false);
@@ -960,18 +1002,20 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         int targetY = barY + 18;
         ItemStack targetIcon = entry != null ? entry.icon() : ItemStack.EMPTY;
         if (!targetIcon.isEmpty()) {
-            drawTargetIcon(graphics, targetIcon, deviceX, targetY, phase, 0x2055FF55);
+            drawTargetIcon(graphics, targetIcon, deviceX, targetY, phase,
+                    blocked ? 0x20FFAA33 : 0x2055FF55);
         } else {
             drawEmptyTargetSlot(graphics, deviceX, targetY, "?");
         }
         if (hasReceiver) {
+            boolean receiverEmpty = receiverStack.isEmpty();
             int lineY = targetY + TARGET_ICON_SIZE / 2;
             graphics.fill(deviceX + TARGET_ICON_SIZE + 1, lineY,
                     receiverX - 1, lineY + 1,
                     receiverReady ? GuiColors.SUCCESS : GuiColors.BORDER_DARK);
-            if (receiverReady) {
+            if (!receiverEmpty) {
                 drawTargetIcon(graphics, receiverStack, receiverX, targetY,
-                        phase - 0.12f, 0x2055FF55);
+                        phase - 0.12f, receiverReady ? 0x2055FF55 : 0x20FFAA33);
             } else {
                 drawEmptyTargetSlot(graphics, receiverX, targetY, "+");
             }
@@ -1020,6 +1064,13 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
 
     private List<Component> buildCompatibilityTooltip() {
         List<Component> lines = new ArrayList<>();
+        if (targetDevice.isBlocked()) {
+            lines.addAll(wrapTooltip(targetDevice.loadBlocker()));
+            if (targetDevice.helpUrl() != null) {
+                lines.add(Component.literal("\u00a7b" + Words.SETUP_HELP));
+            }
+            lines.add(Component.literal(""));
+        }
         lines.add(Component.literal("Loads into"));
 
         if (TargetCatalog.isEmpty()) {
@@ -1028,6 +1079,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         }
 
         for (TargetCatalog.Entry entry : TargetCatalog.all()) {
+            if (targetDevice.isBlocked() && targetDevice.getType().equals(entry.type())) continue;
             boolean isCurrent = targetDevice.isAvailable()
                     && targetDevice.getType().equals(entry.type());
             if (isCurrent) {
@@ -1244,10 +1296,11 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     }
 
     private boolean isActionEnabled(int action) {
-        boolean hasSelection = gridState.getSelectedSchematic() != null;
+        SchematicEntry selected = gridState.getSelectedSchematic();
+        boolean hasSelection = selected != null;
         return switch (action) {
-            case ACTION_LOAD -> hasSelection && targetDevice.isAvailable();
-            case ACTION_UPLOAD -> uploadReady;
+            case ACTION_LOAD -> !loader.isRunning() && visibleLoadRefusal(selected) == null;
+            case ACTION_UPLOAD -> uploadReady || UploadScreen.DESK.holdsWork();
             case ACTION_CAMERA, ACTION_PALETTE -> hasSelection;
             default -> true;
         };
@@ -1355,143 +1408,42 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         SchematiCraftAPIWrapper.get().loadLibrary();
     }
 
-    private static String noTargetMessage() {
-        List<TargetCatalog.Entry> entries = TargetCatalog.all();
-        if (entries.isEmpty()) {
-            return "No editor integrations are active";
-        }
-        if (entries.size() == 1) {
-            return "No target here. " + entries.get(0).howToUse();
-        }
-        return "No target here. Open a supported editor screen or hold a supported item.";
+    @Nullable
+    private String visibleLoadRefusal(@Nullable SchematicEntry selected) {
+        if (loadBlocker != null) return loadBlocker;
+        if (selected == null) return Words.SELECT_FIRST;
+        return getLoadLimits(targetDevice)
+                .refusal(selected.blockCount(), targetDevice.getDisplayName());
     }
 
     private void loadSelectedSchematic() {
         SchematicEntry selected = gridState.getSelectedSchematic();
         if (selected == null) {
-            setStatus("No schematic selected", GuiColors.WARNING, 2000);
+            setStatus(Words.SELECT_FIRST, GuiColors.WARNING, 2000);
             return;
         }
-        if (!targetDevice.isAvailable()) {
-            setStatus(noTargetMessage(), GuiColors.WARNING, 3000);
-            return;
-        }
-
-        LoadLimits limits = getLoadLimits(targetDevice);
-        if (selected.hasBlockCount() && limits.exceedsHard(selected.blockCount())) {
-            setStatus("Too big for " + targetDevice.getDisplayName() + ": "
-                            + formatCount(selected.blockCount()) + " blocks, limit "
-                            + formatCount(limits.hard()),
-                    GuiColors.ERROR, 8000);
-            return;
-        }
-
-        download(selected, limits, true);
+        loader.start(selected, null);
     }
 
-    private void download(SchematicEntry selected, LoadLimits limits, boolean confirm) {
-        long session = ClientAccount.session().generation();
+    @Override
+    public void loadStarted() {
         setStatus("Downloading...", GuiColors.INFO, 0);
-        SchematiCraftAPIWrapper.get().downloadSchematic(
-                selected.id(), targetDevice.getDownloadFormat(), targetDevice.getDownloadEditor(),
-                confirm)
-                .thenAccept(result -> {
-            Minecraft.getInstance().execute(() -> {
-                try {
-                    if (!ClientAccount.session().isCurrent(session)) {
-                        Files.deleteIfExists(result.file);
-                        return;
-                    }
-                    long fileBytes = Files.size(result.file);
-
-                    if (limits.maxBytes() > 0 && fileBytes > limits.maxBytes()) {
-                        Files.deleteIfExists(result.file);
-                        setStatus("Too large to load safely: "
-                                        + formatBytes(fileBytes) + " (limit "
-                                        + formatBytes(limits.maxBytes()) + ")",
-                                GuiColors.ERROR, 8000);
-                        LOGGER.warn("Refused oversized payload for {}: {} bytes, limit {}",
-                                selected.id(), fileBytes, limits.maxBytes());
-                        SchematiCraftAPIWrapper.get().submitFailureFeedback(
-                                result.downloadId, "other",
-                                "Refused before parsing: " + fileBytes
-                                        + " bytes exceeds client limit " + limits.maxBytes()
-                                        + " for target " + targetDevice.getType());
-                        return;
-                    }
-
-                    byte[] data = Files.readAllBytes(result.file);
-                    Files.deleteIfExists(result.file);
-
-                    com.schematicraft.lib.core.SchematicDataCache.get()
-                            .put(selected.id(), data);
-
-                    String title = selected.title() != null
-                            ? selected.title() : "schematic";
-                    LoadResult loadResult = dispatchLoad(data, title);
-                    if (loadResult.success()) {
-                        String into = loadResult.confirmed()
-                                ? "Loaded into " + targetDevice.getLoadedLabel() + ": " + title
-                                : "Sent to " + targetDevice.getLoadedLabel() + ": " + title;
-                        if (loadResult.hasDroppedBlocks()) {
-                            setStatus(into + " (" + loadResult.droppedBlockTypes().size()
-                                    + " unknown block types dropped)", GuiColors.WARNING, 5000);
-                            LOGGER.warn("Dropped block types: {}", loadResult.droppedBlockTypes());
-                        } else if (selected.hasBlockCount()
-                                && limits.exceedsSoft(selected.blockCount())) {
-                            setStatus(into + " ("
-                                            + formatCount(selected.blockCount())
-                                            + " blocks, may be slow to paste)",
-                                    GuiColors.WARNING, 5000);
-                        } else {
-                            setStatus(into, GuiColors.SUCCESS, 3000);
-                        }
-                        if (loadResult.confirmed()) {
-                            SchematiCraftAPIWrapper.get()
-                                    .submitSuccessFeedback(result.downloadId);
-                        }
-                        this.onClose();
-                    } else {
-                        String reason = loadResult.reason() != null
-                                ? loadResult.reason()
-                                : "Could not load into " + targetDevice.getDisplayName();
-                        setStatus(reason, GuiColors.ERROR, 8000);
-                        LOGGER.warn("Load failed for {}: {}", selected.id(), reason);
-                        SchematiCraftAPIWrapper.get().submitFailureFeedback(
-                                result.downloadId,
-                                "import_error_or_crash",
-                                "Load failed. Target: " + targetDevice.getType()
-                                        + ". Reason: " + reason);
-                    }
-                } catch (Exception e) {
-                    setStatus("Error: " + e.getMessage(), GuiColors.ERROR, 4000);
-                    LOGGER.error("Load failed", e);
-                }
-            });
-        }).exceptionally(ex -> {
-            Minecraft.getInstance().execute(() -> {
-                if (!ClientAccount.session().isCurrent(session)) return;
-                IngameDownload.Loss loss = IngameDownload.lossOf(ex);
-                if (loss != null && Minecraft.getInstance().screen == this) {
-                    setStatus("", GuiColors.TEXT_DIM, 0);
-                    Minecraft.getInstance().setScreen(new ConfirmLossScreen(
-                            this, loss, () -> download(selected, limits, false)));
-                    return;
-                }
-                String msg = SchematiCraftAPIWrapper.rootMessage(ex);
-                setStatus(msg, GuiColors.ERROR, 4000);
-            });
-            return null;
-        });
     }
 
-    private LoadResult dispatchLoad(byte[] data, String schematicName) {
-        LoadHandler handler = getLoadHandler(targetDevice);
-        if (handler != null) {
-            return handler.load(targetDevice, data, schematicName);
-        }
-        LOGGER.warn("No load handler registered for target {}", targetDevice.getType());
-        return LoadResult.failure();
+    @Override
+    public void loadStopped() {
+        gridState.clearStatus();
+    }
+
+    @Override
+    public void loadRefused(String reason) {
+        setStatus(reason, GuiColors.WARNING, 8000);
+        refreshReadiness();
+    }
+
+    @Override
+    public void loadFailed(String reason) {
+        setStatus(reason, GuiColors.ERROR, 8000);
     }
 
     public record LoadResult(boolean success, boolean confirmed, int blocksLoaded,
@@ -1547,13 +1499,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         return String.format("%,d", count);
     }
 
-    private static String formatBytes(long bytes) {
-        if (bytes >= 1024L * 1024L) {
-            return String.format("%.1f MB", bytes / (1024.0 * 1024.0));
-        }
-        return Math.max(1L, bytes / 1024L) + " KB";
-    }
-
     private static String formatCountShort(int count) {
         if (count >= 1_000_000) {
             return String.format("%.1fM", count / 1_000_000.0);
@@ -1572,45 +1517,44 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     private void enterCameraMode() {
         SchematicEntry selected = gridState.getSelectedSchematic();
         if (selected == null) {
-            setStatus("Select a schematic first", GuiColors.WARNING, 2000);
+            setStatus(Words.SELECT_FIRST, GuiColors.WARNING, 2000);
             return;
         }
 
-        pendingCameraReopen = true;
-        pendingCameraImages = new ArrayList<>();
-        pendingCameraSchematicId = selected.id();
-        pendingCameraSchematicTitle = selected.title();
-        pendingCameraJourney = journey;
-
-        this.minecraft.setScreen(null);
-        CameraMode.start(pendingCameraImages, () -> {
-            Minecraft.getInstance().execute(() -> {
-                EditorJourney reopen = pendingCameraJourney != null
-                        ? pendingCameraJourney : EditorJourney.browse();
-                pendingCameraJourney = null;
-                Minecraft.getInstance().setScreen(new LibraryScreen(reopen));
-            });
-        });
+        CameraMode.start(new BuildShots(selected.id(), new ArrayList<>(), journey));
     }
 
     private void openUploadScreen() {
-        UploadSource source = journey.uploadSource();
-        if (source == null) {
-            setStatus("No upload source in this editor context",
-                    GuiColors.WARNING, 3000);
-            return;
+        if (!UploadScreen.DESK.holdsWork()) {
+            UploadSource source = journey.uploadSource();
+            if (source == null) {
+                setStatus(Words.NO_UPLOAD_SOURCE, GuiColors.WARNING, 3000);
+                return;
+            }
+            if (!source.isReady()) {
+                setStatus(source.emptyHint(), GuiColors.WARNING, 4000);
+                return;
+            }
         }
-        if (!source.isReady()) {
-            setStatus(source.emptyHint(), GuiColors.WARNING, 4000);
-            return;
-        }
-        Minecraft.getInstance().setScreen(new UploadScreen(source, journey));
+        UploadScreen.open(journey, openBundleId());
+    }
+
+    @Nullable
+    private String openBundleId() {
+        int index = gridState.getActiveBundleIndex();
+        return gridState.isDiscover() || index < 0
+                ? null : gridState.getPinnedBundles().get(index).id();
+    }
+
+    private int uploadBtnW() {
+        return UploadScreen.DESK.holdsWork()
+                ? this.font.width(Words.RESUME_UPLOAD) + BTN_GAP * 2 : ACTION_BTN_W;
     }
 
     private void openPaletteScreen() {
         SchematicEntry selected = gridState.getSelectedSchematic();
         if (selected == null) {
-            setStatus("Select a schematic first", GuiColors.WARNING, 2000);
+            setStatus(Words.SELECT_FIRST, GuiColors.WARNING, 2000);
             return;
         }
         Minecraft.getInstance().setScreen(new PaletteScreen(selected, journey));
@@ -1668,12 +1612,12 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         }
 
         int uploadBtnX = INFO_X + LOAD_BTN_W + BTN_GAP;
-        if (isOver(mx, my, uploadBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
+        if (isOver(mx, my, uploadBtnX, btnY, uploadBtnW(), ACTION_BTN_H)) {
             openUploadScreen();
             return;
         }
 
-        int camBtnX = uploadBtnX + ACTION_BTN_W + BTN_GAP;
+        int camBtnX = uploadBtnX + uploadBtnW() + BTN_GAP;
         if (isOver(mx, my, camBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
             enterCameraMode();
             return;
@@ -1682,6 +1626,13 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         int palBtnX = camBtnX + ACTION_BTN_W + BTN_GAP;
         if (isOver(mx, my, palBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
             openPaletteScreen();
+            return;
+        }
+
+        String helpUrl = targetDevice.isBlocked() ? targetDevice.helpUrl() : null;
+        if (helpUrl != null && isOver(mx, my, this.width - TARGET_INFO_MARGIN, barY2 + 2,
+                TARGET_INFO_MARGIN, BOTTOM_BAR_H - 4)) {
+            ConfirmLinkScreen.confirmLinkNow(this, helpUrl);
         }
     }
 
@@ -1756,6 +1707,15 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         gridState.setStatus(text, color, durationMs);
     }
 
+    private List<Component> wrapTooltip(String text) {
+        List<Component> lines = new ArrayList<>();
+        for (FormattedText line : this.font.getSplitter()
+                .splitLines(text, TOOLTIP_WRAP_W, Style.EMPTY)) {
+            lines.add(Component.literal(line.getString()));
+        }
+        return lines;
+    }
+
     private void scheduleTooltip(List<Component> lines, int x, int y) {
         this.pendingTooltip = lines;
         this.tooltipX = x;
@@ -1805,28 +1765,5 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             if (b.id().equals(bundleId)) return b.name();
         }
         return null;
-    }
-
-    @Nullable
-    public static List<Path> getPendingCameraImages() {
-        return pendingCameraImages;
-    }
-
-    @Nullable
-    public static String getPendingCameraSchematicId() {
-        return pendingCameraSchematicId;
-    }
-
-    @Nullable
-    public static String getPendingCameraSchematicTitle() {
-        return pendingCameraSchematicTitle;
-    }
-
-    public static void clearPendingCameraState() {
-        pendingCameraReopen = false;
-        pendingCameraImages = null;
-        pendingCameraSchematicId = null;
-        pendingCameraSchematicTitle = null;
-        pendingCameraJourney = null;
     }
 }

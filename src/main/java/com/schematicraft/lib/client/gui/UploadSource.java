@@ -1,5 +1,7 @@
 package com.schematicraft.lib.client.gui;
 
+import com.schematicraft.lib.core.UploadOutcome;
+import com.schematicraft.lib.core.UploadRequest;
 import net.minecraft.world.item.ItemStack;
 
 import javax.annotation.Nullable;
@@ -7,34 +9,35 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-/** Editor-owned builds that can be uploaded through the shared form. */
 public interface UploadSource {
     record Candidate(String id, String label, @Nullable String detail) {}
 
-    /**
-     * Name of the device or place this source reads from.
-     *
-     * <p>Must be the <em>place</em>, not the content, and must match the label of
-     * the matching {@link TargetCatalog.Entry}. The screen shows "Download to"
-     * and "Upload from" side by side, so when both refer to the same device they
-     * have to read identically or the user cannot tell it is the same thing.
-     *
-     * <p>The specific build, file, or copy being uploaded belongs on a
-     * {@link Candidate}, which already carries a label and a detail line.
-     * Returning a filename or an item name here is a bug.
-     */
     String displayName();
 
-    /** Live source icon. Empty is valid for file-only or unavailable sources. */
     default ItemStack icon() { return ItemStack.EMPTY; }
 
-    /** Builds available now, ordered with the contextual build first. */
     List<Candidate> listCandidates();
 
-    /** Guidance shown when the source currently has no uploadable build. */
     String emptyHint();
 
     default boolean isReady() { return !listCandidates().isEmpty(); }
+
+    @Nullable
+    default String preferredCandidateId() {
+        List<Candidate> candidates = listCandidates();
+        return candidates.size() == 1 ? candidates.get(0).id() : null;
+    }
+
+    default boolean stillUploadable(String candidateId) {
+        return listCandidates().stream().anyMatch(c -> c.id().equals(candidateId));
+    }
+
+    default CompletableFuture<UploadOutcome> submit(UploadRequest request) {
+        return upload(request.buildId(), request.title(), request.description(),
+                request.bundleId(), request.images())
+                .thenApply(duplicate -> duplicate
+                        ? UploadOutcome.DUPLICATE : UploadOutcome.SAVED);
+    }
 
     CompletableFuture<Boolean> upload(String candidateId, String title,
                                       String description, @Nullable String bundleId,

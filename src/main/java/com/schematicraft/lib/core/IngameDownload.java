@@ -7,31 +7,22 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonParseException;
 
 import javax.annotation.Nullable;
+import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
-/**
- * The in-game download's request and its confirm step. No Minecraft class in
- * it, so its check runs without the game.
- *
- * <p>The client sends the release it runs, so the server converts for that
- * game, and asks with {@code confirm=true} to be told before a conversion that
- * loses content a player cares about. The server then answers 409
- * {@code CONFIRM_LOSS} with what would be lost instead of the file, and the
- * player decides; "Load anyway" repeats the request without {@code confirm}.
- */
 public final class IngameDownload {
     private IngameDownload() {}
 
-    /** A release as the server reads one: 1.x[.y], or a year release such as 26.3. */
     private static final Pattern RELEASE =
             Pattern.compile("^(1\\.\\d{1,2}(\\.\\d{1,2})?|[2-9]\\d\\.\\d{1,2}(\\.\\d{1,2})?)$");
 
-    /** The website's words for each facet the confirm step names. */
     private static final Map<String, String> FACETS = Map.of(
             "blocks", "Blocks",
             "blocks.modded", "Modded blocks",
@@ -39,17 +30,11 @@ public final class IngameDownload {
             "items", "Items",
             "entities", "Entities");
 
-    /** How many of the report's messages the screen shows, and how long each may be. */
     public static final int MAX_MESSAGES = 4;
     public static final int MAX_MESSAGE_CHARS = 200;
 
-    /** The largest error body read back; a CONFIRM_LOSS body is far smaller. */
     public static final int MAX_ERROR_BYTES = 256 * 1024;
 
-    /**
-     * The game's version name when it is a release, else null, so a snapshot
-     * or a renamed build sends no version and gets what it got before.
-     */
     @Nullable
     public static String release(@Nullable String versionName) {
         if (versionName == null) return null;
@@ -57,7 +42,6 @@ public final class IngameDownload {
         return RELEASE.matcher(v).matches() ? v : null;
     }
 
-    /** The download's query string. */
     public static String query(String format, String targetEditor, @Nullable String release,
                                @Nullable String paletteId, boolean confirm) {
         StringBuilder q = new StringBuilder("format=").append(enc(format))
@@ -68,9 +52,7 @@ public final class IngameDownload {
         return q.toString();
     }
 
-    /** What a download would lose, as the server's 409 CONFIRM_LOSS says it. */
     public record Loss(List<String> lost, List<String> messages) {
-        /** One line per lost facet, in the website's words: "Block data not kept". */
         public List<String> lostLines() {
             List<String> out = new ArrayList<>();
             for (String facet : lost) {
@@ -80,7 +62,6 @@ public final class IngameDownload {
         }
     }
 
-    /** A download the server held back for the player to confirm. */
     public static final class ConfirmLoss extends RuntimeException {
         public final Loss loss;
 
@@ -90,7 +71,36 @@ public final class IngameDownload {
         }
     }
 
-    /** The loss in an error answer, or null for any other answer. */
+    public record Payload(@Nullable String downloadId, byte[] data) {}
+
+    public static final class TooLarge extends RuntimeException {
+        @Nullable public final String downloadId;
+        public final long bytes;
+        public final long limit;
+
+        TooLarge(@Nullable String downloadId, long bytes, long limit) {
+            super("Too large to load safely: " + formatBytes(bytes)
+                    + " (limit " + formatBytes(limit) + ")");
+            this.downloadId = downloadId;
+            this.bytes = bytes;
+            this.limit = limit;
+        }
+
+        private static String formatBytes(long bytes) {
+            if (bytes >= 1024L * 1024L) {
+                return String.format("%.1f MB", bytes / (1024.0 * 1024.0));
+            }
+            return Math.max(1L, bytes / 1024L) + " KB";
+        }
+    }
+
+    public static Payload readPayload(Path file, @Nullable String downloadId, long maxBytes)
+            throws IOException {
+        long bytes = Files.size(file);
+        if (maxBytes > 0 && bytes > maxBytes) throw new TooLarge(downloadId, bytes, maxBytes);
+        return new Payload(downloadId, Files.readAllBytes(file));
+    }
+
     @Nullable
     public static Loss parseConfirmLoss(int status, @Nullable String body) {
         if (status != 409 || body == null) return null;
@@ -114,30 +124,52 @@ public final class IngameDownload {
         }
     }
 
-    /** The loss a failed download carries, wherever it sits among the causes. */
     @Nullable
     public static Loss lossOf(@Nullable Throwable ex) {
+        ConfirmLoss confirm = causeOf(ex, ConfirmLoss.class);
+        return confirm != null ? confirm.loss : null;
+    }
+
+    @Nullable
+    public static <T extends Throwable> T causeOf(@Nullable Throwable ex, Class<T> type) {
         for (Throwable c = ex; c != null; c = c.getCause()) {
-            if (c instanceof ConfirmLoss confirm) return confirm.loss;
+            if (type.isInstance(c)) return type.cast(c);
         }
         return null;
     }
 
-    /** What to tell the player about any other error answer. */
-    public static String failure(int status, @Nullable String body) {
+    @Nullable
+    public static String refusal(int status, @Nullable String body) {
         return switch (status) {
             case 409 -> "Schematic is still being analyzed. Try again in a moment.";
             case 402 -> "Download quota exceeded.";
             case 429 -> "Too many requests. Wait a moment.";
-            default -> "HTTP " + status + ": " + plain(body == null ? "" : body, 500);
+            default -> serverMessage(status, body);
         };
     }
 
-    /**
-     * Server text as plain text: no formatting codes, which the game would
-     * apply, and no control characters, on one line and capped. The report's
-     * messages name blocks from an uploaded file.
-     */
+    @Nullable
+    public static String refusalOf(@Nullable Throwable ex) {
+        TooLarge tooLarge = causeOf(ex, TooLarge.class);
+        if (tooLarge != null) return tooLarge.getMessage();
+        ApiFailure.HttpStatus http = causeOf(ex, ApiFailure.HttpStatus.class);
+        return http != null ? refusal(http.status, http.body) : null;
+    }
+
+    @Nullable
+    public static String serverMessage(int status, @Nullable String body) {
+        if (status < 400 || status >= 500 || body == null) return null;
+        try {
+            JsonElement root = JsonParser.parseString(body);
+            if (!root.isJsonObject()) return null;
+            String message = string(root.getAsJsonObject().get("message"));
+            String words = message == null ? "" : plain(message, MAX_MESSAGE_CHARS);
+            return words.isEmpty() ? null : words;
+        } catch (JsonParseException e) {
+            return null;
+        }
+    }
+
     public static String plain(String s, int max) {
         String t = s.replaceAll("\u00a7.?", "")
                 .replaceAll("[\\p{Cntrl}\\s]+", " ")

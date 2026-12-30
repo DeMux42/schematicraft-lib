@@ -1,14 +1,9 @@
 package com.schematicraft.lib.client.gui;
 
+import javax.annotation.Nullable;
 import java.util.Objects;
+import java.util.function.Supplier;
 
-/**
- * Resolved download destination for one library journey.
- *
- * Target identifiers are strings registered by editor integrations. The shared
- * library therefore needs no editor enum and no editor class imports when a new
- * integration is added.
- */
 public final class TargetDevice {
     public record Type(String id) {
         public Type {
@@ -31,39 +26,55 @@ public final class TargetDevice {
 
     private final Type type;
     private final Mode mode;
+    private final Supplier<String> loadBlocker;
+    private final boolean blocked;
+    @Nullable private final String helpUrl;
 
-    private TargetDevice(Type type, Mode mode) {
+    private TargetDevice(Type type, Mode mode, Supplier<String> loadBlocker,
+                         boolean blocked, @Nullable String helpUrl) {
         this.type = Objects.requireNonNull(type);
         this.mode = Objects.requireNonNull(mode);
+        this.loadBlocker = Objects.requireNonNull(loadBlocker);
+        this.blocked = blocked;
+        this.helpUrl = helpUrl;
     }
 
     public static TargetDevice of(Type type, Mode mode) {
-        return new TargetDevice(type, mode);
+        return of(type, mode, () -> null);
+    }
+
+    public static TargetDevice of(Type type, Mode mode, Supplier<String> loadBlocker) {
+        return new TargetDevice(type, mode, loadBlocker, false, null);
     }
 
     public static TargetDevice none() {
-        return new TargetDevice(NONE, Mode.CLIENT_ONLY);
+        return of(NONE, Mode.CLIENT_ONLY);
+    }
+
+    public static TargetDevice blocked(Type type, String reason, @Nullable String helpUrl) {
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("A blocked target needs a reason");
+        }
+        return new TargetDevice(type, Mode.CLIENT_ONLY, () -> reason, true, helpUrl);
     }
 
     public Type getType() { return type; }
     public Mode getMode() { return mode; }
     public boolean isAvailable() {
-        return !NONE.equals(type) && TargetCatalog.get(type) != null;
+        return !blocked && !NONE.equals(type) && entry() != null;
     }
+
+    public boolean isBlocked() {
+        return blocked && entry() != null;
+    }
+
+    @Nullable public String loadBlocker() { return loadBlocker.get(); }
+    @Nullable public String helpUrl() { return helpUrl; }
 
     private TargetCatalog.Entry entry() {
         return TargetCatalog.get(type);
     }
 
-    /**
-     * Display name of the destination.
-     *
-     * <p>Must match the {@code displayName()} of the matching upload source, so
-     * "Download to" and "Upload from" name the same device the same way.
-     *
-     * <p>Falls back to readable text rather than an empty string, because this
-     * value is interpolated into status and error messages.
-     */
     public String getDisplayName() {
         TargetCatalog.Entry entry = entry();
         return entry != null ? entry.label() : "no target";
