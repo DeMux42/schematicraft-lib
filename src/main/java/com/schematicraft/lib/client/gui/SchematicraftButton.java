@@ -18,10 +18,6 @@ public final class SchematicraftButton {
         return (screenWidth - WIDTH) / 2;
     }
 
-    public static int standardY(int screenHeight) {
-        return standardY(screenHeight, 0);
-    }
-
     public static int standardY(int screenHeight, int reservedCenterHeight) {
         int target = (screenHeight * 3) / 4 - HEIGHT / 2;
 

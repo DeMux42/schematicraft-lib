@@ -9,18 +9,14 @@ public final class GuiColors {
     public static final int STATUS_BAR_BG = 0xFF080808;
 
     public static final int BORDER_DARK = 0xFF1A1A1A;
-    public static final int BORDER_SUBTLE = 0x30FFFFFF;
     public static final int BORDER_SEPARATOR = 0xFF222222;
 
     public static final int TEXT_PRIMARY = 0xFFE0E0E0;
     public static final int TEXT_SECONDARY = 0xFFAAAAAA;
     public static final int TEXT_DIM = 0xFF666666;
-    public static final int TEXT_HINT = 0xFF444444;
     public static final int TEXT_DISABLED = 0xFF333333;
 
     public static final int SELECTED = 0xFF55FF55;
-    public static final int SELECTED_BG = 0xFF0A200A;
-    public static final int HOVER_BG = 0x180AFF0A;
     public static final int HOVER_TEXT = 0xFFFFFFFF;
 
     public static final int BUNDLE_HEADER = 0xFFAA8800;
@@ -28,19 +24,12 @@ public final class GuiColors {
     public static final int BUNDLE_TAB_ACTIVE = 0xFFFFAA00;
     public static final int BUNDLE_TAB_ACTIVE_BG = 0xFF1A1500;
 
-    public static final int CLIPBOARD_HEADER = 0xFF55AA55;
-    public static final int UPLOADED_MARK = 0xFF55AA55;
-
     public static final int ERROR = 0xFFFF5555;
     public static final int WARNING = 0xFFFFAA00;
     public static final int INFO = 0xFF55AAFF;
     public static final int SUCCESS = 0xFF55FF55;
 
     public static final int BTN_BG = 0xFF222222;
-    public static final int BTN_BORDER = 0xFF444444;
-    public static final int BTN_TEXT = 0xFFCCCCCC;
-    public static final int BTN_HOVER_BG = 0xFF333333;
-    public static final int BTN_HOVER_BORDER = 0xFF666666;
 
     public static final int BTN_PRIMARY_BG = 0xFF1A3A1A;
     public static final int BTN_PRIMARY_BORDER = 0xFF2A5A2A;

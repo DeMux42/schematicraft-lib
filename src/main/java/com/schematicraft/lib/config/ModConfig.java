@@ -49,14 +49,6 @@ public class ModConfig {
         return !apiKey.isEmpty() && apiKey.startsWith("sk_");
     }
 
-    public static String getApiKeyDisplayLabel() {
-        if (!hasApiKey()) {
-            return "";
-        }
-        int cut = Math.min(apiKey.length(), "sk_live_".length());
-        return apiKey.substring(0, cut) + "\u2026";
-    }
-
     public static boolean isInsecureLocalhostAllowed() {
         return allowInsecureLocalhost;
     }

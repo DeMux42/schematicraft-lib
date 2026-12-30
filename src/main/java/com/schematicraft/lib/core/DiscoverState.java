@@ -36,12 +36,10 @@ public class DiscoverState {
     public String getQuery() { return query; }
     public int getPage() { return page; }
     public int getRequestedPage() { return requestedPage; }
-    public boolean hasMore() { return hasMore; }
     public int getTotal() { return total; }
     public boolean isLoading() { return loading; }
     @Nullable public String getError() { return error; }
     public boolean isLoaded() { return loaded; }
-    public boolean isEmpty() { return results.isEmpty(); }
     public long revision() { return revision; }
 
     public boolean needsLoad() { return !loaded && !loading && error == null; }

@@ -293,22 +293,6 @@ public class SchematiCraftAPIWrapper {
         return response.body();
     }
 
-    private String httpPost(String url, String jsonBody) throws Exception {
-        var request = java.net.http.HttpRequest.newBuilder()
-                .uri(java.net.URI.create(url))
-                .timeout(REQUEST_TIMEOUT)
-                .header("Authorization", "Bearer " + ModConfig.getApiKey())
-                .header("Content-Type", "application/json")
-                .header("X-Schematicraft-Client", clientIdentifier)
-                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(jsonBody)).build();
-        var response = HTTP_CLIENT.send(
-                request, java.net.http.HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() >= 400) {
-            throw new RuntimeException("HTTP " + response.statusCode() + ": " + truncate(response.body()));
-        }
-        return response.body();
-    }
-
     private static final int MAX_ERROR_CHARS = 500;
 
     private static String truncate(String body) {
@@ -319,12 +303,6 @@ public class SchematiCraftAPIWrapper {
         return single.length() <= MAX_ERROR_CHARS
                 ? single
                 : single.substring(0, MAX_ERROR_CHARS) + "\u2026";
-    }
-
-    private static String escapeJson(String s) {
-        if (s == null) return "";
-        return s.replace("\\", "\\\\").replace("\"", "\\\"")
-                .replace("\n", "\\n").replace("\r", "\\r");
     }
 
     public static String rootMessage(Throwable ex) {

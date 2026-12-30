@@ -1,36 +1,31 @@
 package com.schematicraft.lib.client.preview;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import com.mojang.logging.LogUtils;
+import com.schematicraft.lib.core.CellBox;
+import com.schematicraft.lib.core.PreviewShelf;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.renderer.ItemBlockRenderTypes;
-import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.renderer.block.BlockRenderDispatcher;
-import net.minecraft.client.resources.model.BakedModel;
-import net.minecraft.util.RandomSource;
-import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.nbt.CompoundTag;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
+import org.lwjgl.opengl.GL11;
 import org.slf4j.Logger;
 
 import javax.annotation.Nullable;
-import java.util.HashMap;
-import java.util.Map;
 
-public class SchematicPreviewRenderer {
+public final class SchematicPreviewRenderer {
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static final long MAX_TEMPLATE_BYTES = 96L * 1024 * 1024;
     private static final SchematicPreviewRenderer INSTANCE = new SchematicPreviewRenderer();
 
     public static SchematicPreviewRenderer get() { return INSTANCE; }
 
-    @Nullable private PreviewBlockData currentData = null;
-    private String currentDataKey = null;
-    private Map<RenderType, VertexBuffer> vertexBuffers = null;
+    private final PreviewShelf<CompoundTag, PreviewMesh> shelf = new PreviewShelf<>(
+            MAX_TEMPLATE_BYTES, PreviewMesh::of,
+            failure -> LOGGER.debug("No 3D preview: {}", failure.getMessage()));
 
     private float autoRotationAngle = 0f;
     private float interactiveRotX = 20f;
@@ -39,101 +34,24 @@ public class SchematicPreviewRenderer {
 
     private SchematicPreviewRenderer() {}
 
-    public void prepare(PreviewBlockData data, String cacheKey) {
-        if (data == null || data.isEmpty()) {
-            currentData = null;
-            currentDataKey = null;
-            return;
-        }
-
-        if (cacheKey.equals(currentDataKey)) return;
-
-        try {
-            releaseBuffers();
-
-            Minecraft mc = Minecraft.getInstance();
-            if (mc.level == null) return;
-
-            BlockRenderDispatcher dispatcher = mc.getBlockRenderer();
-            RandomSource random = RandomSource.create();
-
-            Map<RenderType, com.mojang.blaze3d.vertex.ByteBufferBuilder> byteBuilders = new HashMap<>();
-            Map<RenderType, BufferBuilder> builders = new HashMap<>();
-
-            for (PreviewBlockData.BlockEntry entry : data.blocks()) {
-                BlockState state = entry.state();
-                if (state.isAir()) continue;
-
-                RenderType renderType = ItemBlockRenderTypes.getChunkRenderType(state);
-                BufferBuilder builder = builders.computeIfAbsent(renderType, rt -> {
-                    var byteBuf = new com.mojang.blaze3d.vertex.ByteBufferBuilder(rt.bufferSize());
-                    byteBuilders.put(rt, byteBuf);
-                    return new BufferBuilder(byteBuf, rt.mode(), rt.format());
-                });
-
-                BakedModel model = dispatcher.getBlockModel(state);
-                PoseStack modelPose = new PoseStack();
-                modelPose.translate(entry.pos().getX(), entry.pos().getY(), entry.pos().getZ());
-
-                try {
-                    dispatcher.getModelRenderer().tesselateBlock(
-                            mc.level, model, state, entry.pos(), modelPose,
-                            builder, false, random, state.getSeed(entry.pos()),
-                            net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY,
-                            model.getModelData(mc.level, entry.pos(), state,
-                            net.neoforged.neoforge.client.model.data.ModelData.EMPTY),
-                            renderType);
-                } catch (Exception ignored) {
-                }
-            }
-
-            Map<RenderType, VertexBuffer> newBuffers = new HashMap<>();
-            for (var mapEntry : builders.entrySet()) {
-                var meshData = mapEntry.getValue().build();
-                if (meshData != null) {
-                    VertexBuffer vb = new VertexBuffer(VertexBuffer.Usage.STATIC);
-                    vb.bind();
-                    vb.upload(meshData);
-                    VertexBuffer.unbind();
-                    newBuffers.put(mapEntry.getKey(), vb);
-                }
-            }
-
-            for (var bb : byteBuilders.values()) {
-                bb.close();
-            }
-
-            this.vertexBuffers = newBuffers;
-            this.currentData = data;
-            this.currentDataKey = cacheKey;
-
-            LOGGER.debug("Built preview VBOs: {} blocks, {} render types",
-                    data.blockCount(), newBuffers.size());
-
-        } catch (Exception e) {
-            LOGGER.warn("Failed to build preview VBOs: {}", e.getMessage());
-            currentData = null;
-            currentDataKey = null;
-        }
+    public void remember(String schematicId, @Nullable CompoundTag template) {
+        shelf.remember(schematicId, template, template == null ? 0 : template.sizeInBytes());
     }
 
-    public boolean isReady() {
-        return currentData != null && vertexBuffers != null && !vertexBuffers.isEmpty();
+    public boolean isReady(String schematicId) {
+        return shelf.meshFor(schematicId) != null;
     }
 
-    public void renderAutoRotate(GuiGraphics graphics, int x, int y, int w, int h) {
-        if (!isReady()) return;
-
-        autoRotationAngle += 0.4f;
-        if (autoRotationAngle >= 360f) autoRotationAngle -= 360f;
-
-        renderInternal(graphics, x, y, w, h, 20f, autoRotationAngle, currentData.maxExtent() * 2.0f);
+    public void renderAutoRotate(GuiGraphics graphics, String schematicId,
+                                 int x, int y, int w, int h) {
+        autoRotationAngle = (autoRotationAngle + 0.4f) % 360f;
+        render(graphics, schematicId, x, y, w, h, 20f, autoRotationAngle, 1f);
     }
 
-    public void renderInteractive(GuiGraphics graphics, int x, int y, int w, int h) {
-        if (!isReady()) return;
-        renderInternal(graphics, x, y, w, h, interactiveRotX, interactiveRotY,
-                currentData.maxExtent() * 2.0f / interactiveZoom);
+    public void renderInteractive(GuiGraphics graphics, String schematicId,
+                                  int x, int y, int w, int h) {
+        render(graphics, schematicId, x, y, w, h,
+                interactiveRotX, interactiveRotY, interactiveZoom);
     }
 
     public void drag(float dx, float dy) {
@@ -153,73 +71,52 @@ public class SchematicPreviewRenderer {
         interactiveZoom = 1f;
     }
 
-    public void releaseBuffers() {
-        if (vertexBuffers != null) {
-            for (VertexBuffer vb : vertexBuffers.values()) {
-                vb.close();
-            }
-            vertexBuffers = null;
-        }
+    public void releaseMesh() {
+        shelf.releaseMesh();
     }
 
     public void clear() {
-        releaseBuffers();
-        currentData = null;
-        currentDataKey = null;
+        shelf.clear();
     }
 
-    private void renderInternal(GuiGraphics graphics, int x, int y, int w, int h,
-                                 float rotX, float rotY, float distance) {
-        Minecraft mc = Minecraft.getInstance();
+    private void render(GuiGraphics graphics, String schematicId, int x, int y, int w, int h,
+                        float rotX, float rotY, float zoom) {
+        PreviewMesh mesh = shelf.meshFor(schematicId);
+        if (mesh == null) return;
+        var window = Minecraft.getInstance().getWindow();
+        double scale = window.getGuiScale();
+        PoseStack pose = graphics.pose();
 
+        RenderSystem.backupProjectionMatrix();
+        pose.pushPose();
         try {
-            double scale = mc.getWindow().getGuiScale();
-            int vpX = (int) Math.round(x * scale);
-            int vpY = (int) Math.round(mc.getWindow().getHeight() - (y + h) * scale);
-            int vpW = (int) Math.round(w * scale);
-            int vpH = (int) Math.round(h * scale);
-
-            RenderSystem.viewport(vpX, vpY, vpW, vpH);
-            RenderSystem.backupProjectionMatrix();
-
-            Matrix4f proj = new Matrix4f();
-            proj.setPerspective((float) Math.toRadians(60), (float) w / h, 0.1f, 1000f);
-            RenderSystem.setProjectionMatrix(proj, VertexSorting.ORTHOGRAPHIC_Z);
-
-            PoseStack ps = graphics.pose();
-            ps.pushPose();
-            ps.setIdentity();
-
-            ps.translate(0, 0, -distance);
-            ps.mulPose(new Quaternionf()
-                    .rotateX((float) Math.toRadians(rotX))
-                    .rotateY((float) Math.toRadians(rotY)));
-            ps.translate(-currentData.midX(), -currentData.midY(), -currentData.midZ());
-
+            RenderSystem.viewport((int) Math.round(x * scale),
+                    (int) Math.round(window.getHeight() - (y + h) * scale),
+                    (int) Math.round(w * scale), (int) Math.round(h * scale));
+            RenderSystem.setProjectionMatrix(new Matrix4f().setPerspective(
+                            (float) Math.toRadians(60), (float) w / h, 0.1f, 1000f),
+                    VertexSorting.ORTHOGRAPHIC_Z);
+            aim(pose, mesh.box(), rotX, rotY, zoom);
             RenderSystem.applyModelViewMatrix();
-            org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT);
-
-            for (var entry : vertexBuffers.entrySet()) {
-                RenderType rt = entry.getKey();
-                VertexBuffer vb = entry.getValue();
-                if (vb.getFormat() == null) continue;
-
-                rt.setupRenderState();
-                vb.bind();
-                vb.drawWithShader(ps.last().pose(), RenderSystem.getProjectionMatrix(),
-                        RenderSystem.getShader());
-                VertexBuffer.unbind();
-                rt.clearRenderState();
-            }
-
-            ps.popPose();
+            GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
+            mesh.draw(pose.last().pose());
+        } catch (RuntimeException e) {
+            LOGGER.warn("3D preview could not be drawn", e);
+            shelf.giveUpOnMesh();
+        } finally {
+            pose.popPose();
             RenderSystem.applyModelViewMatrix();
-            RenderSystem.viewport(0, 0, mc.getWindow().getWidth(), mc.getWindow().getHeight());
-            RenderSystem.restoreProjectionMatrix();
-
-        } catch (Exception e) {
-            RenderSystem.viewport(0, 0, mc.getWindow().getWidth(), mc.getWindow().getHeight());
+            RenderSystem.viewport(0, 0, window.getWidth(), window.getHeight());
             RenderSystem.restoreProjectionMatrix();
         }
+    }
+
+    private static void aim(PoseStack pose, CellBox box, float rotX, float rotY, float zoom) {
+        pose.setIdentity();
+        pose.translate(0, 0, -box.longestSide() * 2.0f / zoom);
+        pose.mulPose(new Quaternionf()
+                .rotateX((float) Math.toRadians(rotX))
+                .rotateY((float) Math.toRadians(rotY)));
+        pose.translate(-box.width() / 2f, -box.height() / 2f, -box.length() / 2f);
     }
 }

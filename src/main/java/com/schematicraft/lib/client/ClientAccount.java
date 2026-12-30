@@ -7,7 +7,6 @@ import com.schematicraft.lib.config.ModConfig;
 import com.schematicraft.lib.core.AccountSession;
 import com.schematicraft.lib.core.DiscoverState;
 import com.schematicraft.lib.core.LibraryState;
-import com.schematicraft.lib.core.SchematicDataCache;
 
 public final class ClientAccount {
     private static final AccountSession SESSION = new AccountSession(new AccountSession.Store() {
@@ -28,7 +27,6 @@ public final class ClientAccount {
             LibraryScreen.forgetAccount();
             UploadScreen.clearDraft();
             CameraMode.cancel();
-            SchematicDataCache.get().clear();
             SchematicPreviewRenderer.get().clear();
             ThumbnailCache.get().clear();
         }

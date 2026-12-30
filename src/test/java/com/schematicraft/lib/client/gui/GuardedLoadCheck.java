@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.BooleanSupplier;
 
 public final class GuardedLoadCheck {
     private static final Checks CHECKS = new Checks("GuardedLoadCheck");
@@ -29,23 +30,29 @@ public final class GuardedLoadCheck {
 
     private record Sent(String schematicId, String paletteId, boolean confirm) {}
 
-    private static final class Bench implements GuardedLoad.Host {
+    private static final class Bench
+            implements GuardedLoad.Host<IngameDownload.Payload, String> {
         private final AccountSession account = new AccountSession(new AccountSession.Store() {
             @Override public String key() { return "sk_test_a"; }
             @Override public void save(String key) { }
             @Override public void forgetAccountData() { }
         });
         private final Queue<Runnable> clientThread = new ArrayDeque<>();
-        private final GuardedLoad load = new GuardedLoad(this, account, clientThread::add);
+        private final GuardedLoad<IngameDownload.Payload, String> load =
+                new GuardedLoad<>(this, account, clientThread::add);
         private final List<Sent> sent = new ArrayList<>();
         private final List<CompletableFuture<IngameDownload.Payload>> answers = new ArrayList<>();
         private final List<String> dispatched = new ArrayList<>();
+        private final List<CompletableFuture<String>> placing = new ArrayList<>();
+        private final List<BooleanSupplier> wanted = new ArrayList<>();
+        private final List<String> placed = new ArrayList<>();
+        private boolean placesSlowly;
         private final List<String> events = new ArrayList<>();
         private String blocker;
         private Runnable loadAnyway;
 
         @Override public String blocker() { return blocker; }
-        @Override public LoadLimits limits() { return new LoadLimits(100_000, HARD_LIMIT, 8, ""); }
+        @Override public LoadLimits limits() { return new LoadLimits(100_000, HARD_LIMIT, 8); }
         @Override public String targetName() { return "Table"; }
         @Override public CompletableFuture<IngameDownload.Payload> download(
                 GuardedLoad.Request request, boolean confirm) {
@@ -62,8 +69,17 @@ public final class GuardedLoadCheck {
             loadAnyway = retry;
             load.detach();
         }
-        @Override public void ready(GuardedLoad.Request request, IngameDownload.Payload payload) {
+        @Override public CompletableFuture<String> place(GuardedLoad.Request request,
+                IngameDownload.Payload download, BooleanSupplier stillWanted) {
             dispatched.add(request.schematicId() + "/" + request.paletteId());
+            wanted.add(stillWanted);
+            placing.add(placesSlowly ? new CompletableFuture<>()
+                    : CompletableFuture.completedFuture("written"));
+            return placing.get(placing.size() - 1);
+        }
+        @Override public void placed(GuardedLoad.Request request,
+                IngameDownload.Payload download, String result) {
+            placed.add(result);
         }
 
         private void start(String paletteId, int blockCount) {
@@ -97,6 +113,8 @@ public final class GuardedLoadCheck {
             aPlainAnswerNeverWarns(paletteId);
         }
         aLateAnswerCannotEndANewerLoad();
+        placingIsPartOfTheLoad();
+        leavingWhilePlacingDropsTheResult();
         bytesAreMeasuredBeforeReading();
         temporaryFilesAreAlwaysDeleted();
         offlinePalettesAreNotAnEmptyList();
@@ -218,6 +236,56 @@ public final class GuardedLoadCheck {
         CHECKS.eq("the old answer loads nothing", List.of(), bench.dispatched);
         bench.answer(1);
         CHECKS.eq("the newer load lands", List.of("s1/p2"), bench.dispatched);
+    }
+
+    private static Bench placing() {
+        Bench bench = new Bench();
+        bench.placesSlowly = true;
+        bench.start(null, 10);
+        bench.answer(0);
+        return bench;
+    }
+
+    private static void placingIsPartOfTheLoad() {
+        Bench bench = placing();
+        CHECKS.eq("still running while the file is written", true, bench.load.isRunning());
+        CHECKS.eq("the file is wanted", true, bench.wanted.get(0).getAsBoolean());
+        bench.start(null, 10);
+        CHECKS.eq("no second download meanwhile", 1, bench.sent.size());
+        bench.placing.get(0).complete("written");
+        CHECKS.eq("nothing is shown off the client thread", List.of(), bench.placed);
+        bench.runClientThread();
+        CHECKS.eq("the result is shown", List.of("written"), bench.placed);
+        CHECKS.eq("the load ended after the write", false, bench.load.isRunning());
+
+        Bench broken = placing();
+        broken.placing.get(0).completeExceptionally(new IllegalStateException());
+        broken.runClientThread();
+        CHECKS.eq("a failed write is a failure", List.of("started", "failed"), broken.events);
+        CHECKS.eq("and ends the load", false, broken.load.isRunning());
+    }
+
+    private static void leavingWhilePlacingDropsTheResult() {
+        Bench left = placing();
+        left.load.detach();
+        CHECKS.eq("a closed screen wants no file", false, left.wanted.get(0).getAsBoolean());
+        left.placing.get(0).complete("written");
+        left.runClientThread();
+        CHECKS.eq("a closed screen shows nothing", List.of(), left.placed);
+
+        Bench gone = placing();
+        gone.account.end();
+        CHECKS.eq("a disconnect wants no file", false, gone.wanted.get(0).getAsBoolean());
+        gone.placing.get(0).complete("written");
+        gone.runClientThread();
+        CHECKS.eq("a disconnect shows nothing", List.of(), gone.placed);
+        CHECKS.eq("the wait ends", List.of("started", "stopped"), gone.events);
+
+        Bench again = placing();
+        again.load.detach();
+        again.start("p2", 10);
+        CHECKS.eq("a newer load does not revive the old file", false,
+                again.wanted.get(0).getAsBoolean());
     }
 
     private static void bytesAreMeasuredBeforeReading() {

@@ -6,31 +6,33 @@ import com.schematicraft.lib.core.IngameDownload;
 import javax.annotation.Nullable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.function.BooleanSupplier;
 
-public final class GuardedLoad {
+public final class GuardedLoad<D, R> {
     public record Request(String schematicId, String title, int blockCount,
                           @Nullable String paletteId) {}
 
-    public interface Host {
+    public interface Host<D, R> {
         @Nullable String blocker();
         LoadLimits limits();
         String targetName();
-        CompletableFuture<IngameDownload.Payload> download(Request request, boolean confirm);
+        CompletableFuture<D> download(Request request, boolean confirm);
         void started();
         void stopped();
         void refused(String reason);
         void failed(Throwable failure);
         void losesContent(IngameDownload.Loss loss, Runnable loadAnyway);
-        void ready(Request request, IngameDownload.Payload payload);
+        CompletableFuture<R> place(Request request, D download, BooleanSupplier wanted);
+        void placed(Request request, D download, R result);
     }
 
-    private final Host host;
+    private final Host<D, R> host;
     private final AccountSession account;
     private final Executor clientThread;
-    private long attempt;
+    private volatile long attempt;
     private boolean running;
 
-    public GuardedLoad(Host host, AccountSession account, Executor clientThread) {
+    public GuardedLoad(Host<D, R> host, AccountSession account, Executor clientThread) {
         this.host = host;
         this.account = account;
         this.clientThread = clientThread;
@@ -67,19 +69,23 @@ public final class GuardedLoad {
         long session = account.generation();
         running = true;
         host.started();
-        host.download(request, confirm).whenCompleteAsync((payload, failure) -> {
-            if (started != attempt) return;
-            running = false;
-            if (account.isCurrent(session)) {
-                settle(request, session, payload, failure);
-            } else {
-                host.stopped();
-            }
-        }, clientThread);
+        host.download(request, confirm).whenCompleteAsync((download, failure) ->
+                endStep(started, session,
+                        () -> settle(request, session, download, failure)), clientThread);
     }
 
-    private void settle(Request request, long session,
-                        @Nullable IngameDownload.Payload payload, @Nullable Throwable failure) {
+    private void endStep(long started, long session, Runnable next) {
+        if (started != attempt) return;
+        running = false;
+        if (account.isCurrent(session)) {
+            next.run();
+        } else {
+            host.stopped();
+        }
+    }
+
+    private void settle(Request request, long session, @Nullable D download,
+                        @Nullable Throwable failure) {
         IngameDownload.Loss loss = IngameDownload.lossOf(failure);
         if (loss != null) {
             host.losesContent(loss, () -> {
@@ -95,7 +101,21 @@ public final class GuardedLoad {
         if (blocker != null) {
             host.refused(blocker);
         } else {
-            host.ready(request, payload);
+            place(request, session, download);
         }
+    }
+
+    private void place(Request request, long session, D download) {
+        long started = attempt;
+        BooleanSupplier wanted = () -> started == attempt && account.isCurrent(session);
+        running = true;
+        host.place(request, download, wanted).whenCompleteAsync((result, failure) ->
+                endStep(started, session, () -> {
+                    if (failure != null) {
+                        host.failed(failure);
+                    } else {
+                        host.placed(request, download, result);
+                    }
+                }), clientThread);
     }
 }

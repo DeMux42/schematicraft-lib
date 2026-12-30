@@ -150,11 +150,6 @@ public class ApiJsonParser {
         return palettes;
     }
 
-    public static PaletteEntry parseSinglePalette(String json) {
-        JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
-        return parsePalette(obj);
-    }
-
     private static PaletteEntry parsePalette(JsonObject obj) {
         List<BlockMapping> mappings = new ArrayList<>();
         JsonArray mappingsArr = obj.getAsJsonArray("mappings");
@@ -165,7 +160,6 @@ public class ApiJsonParser {
                         str(m, "id") != null ? str(m, "id") : "m-" + mappings.size(),
                         str(m, "original"),
                         str(m, "replacement"),
-                        null, null,
                         !m.has("isValid") || boolVal(m, "isValid")
                 ));
             }

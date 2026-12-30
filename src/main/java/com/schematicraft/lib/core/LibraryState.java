@@ -88,7 +88,5 @@ public class LibraryState {
                 .findFirst().orElse(null);
     }
 
-    public record BundleOption(String id, String name) {
-        public boolean isUnbundled() { return id == null; }
-    }
+    public record BundleOption(String id, String name) {}
 }

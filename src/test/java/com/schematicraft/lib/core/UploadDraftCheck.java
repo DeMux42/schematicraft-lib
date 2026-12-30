@@ -88,7 +88,8 @@ public final class UploadDraftCheck {
 
     private static void sendsTheBuildAndBundleThePlayerChose() {
         Bench bench = titled(" House ");
-        bench.desk.draft().addImage(SHOT);
+        bench.desk.draft().imageBeingSaved();
+        bench.desk.draft().imageSaved(SHOT);
         bench.send();
         UploadRequest first = bench.sent.get(0);
         CHECKS.eq("the request names the bound copy", "copy-a", first.buildId());
@@ -121,7 +122,8 @@ public final class UploadDraftCheck {
         CHECKS.eq("an untouched draft switches build", true, bench.desk.pick(COPY_B));
         CHECKS.eq("the new build is bound", COPY_B, bench.desk.draft().build());
 
-        bench.desk.draft().addImage(SHOT);
+        bench.desk.draft().imageBeingSaved();
+        bench.desk.draft().imageSaved(SHOT);
         CHECKS.eq("a changed draft holds work", true, bench.desk.holdsWork());
         CHECKS.eq("a changed draft refuses another build", false, bench.desk.pick(COPY_A));
         CHECKS.eq("the refused build is not bound", COPY_B, bench.desk.draft().build());
@@ -139,7 +141,8 @@ public final class UploadDraftCheck {
 
     private static void keepsTheDraftWhenAnUploadFails() {
         Bench bench = titled("House");
-        bench.desk.draft().addImage(SHOT);
+        bench.desk.draft().imageBeingSaved();
+        bench.desk.draft().imageSaved(SHOT);
         bench.send();
         bench.answers.get(0).completeExceptionally(new ConnectException("down"));
         bench.runClientThread();
@@ -220,8 +223,8 @@ public final class UploadDraftCheck {
         CHECKS.eq("a reorder keeps the choice", "City", library.findBundleOption("b2").name());
         library.completeLoad(library.beginLoad(), List.of(farm), List.of());
         CHECKS.eq("a lost bundle is not replaced", null, library.findBundleOption("b2"));
-        CHECKS.eq("Unbundled is a real choice", true,
-                library.findBundleOption(null).isUnbundled());
+        CHECKS.eq("Unbundled is a real choice", null,
+                library.findBundleOption(null).id());
         library.reset();
     }
 

@@ -2,9 +2,9 @@ package com.schematicraft.lib.client.gui;
 
 import javax.annotation.Nullable;
 
-public record LoadLimits(int soft, int hard, int maxBytes, String reason) {
+public record LoadLimits(int soft, int hard, int maxBytes) {
     public static final LoadLimits UNLIMITED =
-            new LoadLimits(0, 0, 64 * 1024 * 1024, "");
+            new LoadLimits(0, 0, 64 * 1024 * 1024);
 
     public boolean exceedsSoft(int blockCount) {
         return soft > 0 && blockCount > soft;

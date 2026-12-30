@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import com.schematicraft.lib.client.CameraMode;
 import com.schematicraft.lib.client.ClientAccount;
 import com.schematicraft.lib.core.ApiFailure;
+import com.schematicraft.lib.core.BackgroundWork;
 import com.schematicraft.lib.core.CameraSession;
 import com.schematicraft.lib.core.LibraryState;
 import com.schematicraft.lib.core.PngFile;
@@ -26,10 +27,11 @@ import org.slf4j.Logger;
 import javax.annotation.Nullable;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
 
 public class UploadScreen extends DialogScreen {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -52,7 +54,8 @@ public class UploadScreen extends DialogScreen {
     private List<UploadSource.Candidate> candidates = List.of();
     private boolean buildAvailable;
     private int sourceRefreshIn;
-    private final Set<Path> unreadable = new HashSet<>();
+    private Set<Path> unreadable = Set.of();
+    private boolean imagesChecked;
     private boolean titleMissing;
     @Nullable private PopupMenu popup;
 
@@ -70,12 +73,22 @@ public class UploadScreen extends DialogScreen {
             implements CameraSession.Destination {
         @Override
         public int count() {
-            return draft.images().size();
+            return draft.imageCount();
         }
 
         @Override
-        public void add(Path screenshot) {
-            draft.addImage(screenshot);
+        public void saving() {
+            draft.imageBeingSaved();
+        }
+
+        @Override
+        public void saved(Path screenshot) {
+            draft.imageSaved(screenshot);
+        }
+
+        @Override
+        public void lost(boolean shown) {
+            draft.imageLost(shown);
         }
 
         @Override
@@ -114,7 +127,12 @@ public class UploadScreen extends DialogScreen {
             String refusal = ApiFailure.uploadRefusal(failure);
             String words = refusal != null ? refusal : Words.UPLOAD_FAILED;
             kept.sendingFailed(words);
-            if (openFormFor(kept) == null) LibraryScreen.announce(words, GuiColors.ERROR);
+            UploadScreen form = openFormFor(kept);
+            if (form == null) {
+                LibraryScreen.announce(words, GuiColors.ERROR);
+            } else {
+                form.checkImages();
+            }
         }
 
         @Nullable
@@ -190,7 +208,7 @@ public class UploadScreen extends DialogScreen {
         button(x + FIELD_W / 2 + 2, y, FIELD_W / 2 - 2, 20, b -> cancel())
                 .setMessage(Component.literal("Cancel"));
 
-        findUnreadableImages();
+        checkImages();
         refreshSource();
         updateControls();
     }
@@ -220,8 +238,15 @@ public class UploadScreen extends DialogScreen {
             leave();
             return;
         }
+        if (shotButtons.size() < draft.images().size()) showSavedImages();
         if (--sourceRefreshIn <= 0) refreshSource();
         updateControls();
+    }
+
+    private void showSavedImages() {
+        boolean writingDescription = descField.isFocused();
+        this.rebuildWidgets();
+        if (writingDescription) this.setFocused(descField);
     }
 
     private void refreshSource() {
@@ -232,11 +257,18 @@ public class UploadScreen extends DialogScreen {
         buildAvailable = build != null && build.source().stillUploadable(build.id());
     }
 
-    private void findUnreadableImages() {
-        unreadable.clear();
-        for (Path image : draft.images()) {
-            if (!PngFile.isComplete(image)) unreadable.add(image);
-        }
+    private void checkImages() {
+        List<Path> images = List.copyOf(draft.images());
+        imagesChecked = images.isEmpty();
+        if (imagesChecked) return;
+        CompletableFuture.supplyAsync(() -> images.stream()
+                        .filter(image -> !PngFile.isComplete(image))
+                        .collect(Collectors.toSet()), BackgroundWork.FILES)
+                .thenAcceptAsync(found -> {
+                    if (!images.equals(draft.images())) return;
+                    unreadable = found;
+                    imagesChecked = true;
+                }, Minecraft.getInstance());
     }
 
     private boolean isBundleKnown() {
@@ -244,7 +276,8 @@ public class UploadScreen extends DialogScreen {
     }
 
     private boolean canUpload() {
-        return !draft.isSending() && buildAvailable && unreadable.isEmpty() && isBundleKnown();
+        return !draft.isSending() && !draft.isSavingImages() && buildAvailable
+                && imagesChecked && unreadable.isEmpty() && isBundleKnown();
     }
 
     private void updateControls() {
@@ -258,8 +291,9 @@ public class UploadScreen extends DialogScreen {
 
         List<Path> images = draft.images();
         cameraButton.active = editable;
-        cameraButton.setMessage(Component.literal(images.isEmpty() ? Words.TAKE_SCREENSHOTS
-                : images.size() + (images.size() == 1 ? " screenshot" : " screenshots")));
+        int count = draft.imageCount();
+        cameraButton.setMessage(Component.literal(count == 0 ? Words.TAKE_SCREENSHOTS
+                : count + (count == 1 ? " screenshot" : " screenshots")));
         for (int i = 0; i < shotButtons.size(); i++) {
             shotButtons.get(i).active = editable;
             shotButtons.get(i).setMessage(Component.literal(
@@ -352,7 +386,6 @@ public class UploadScreen extends DialogScreen {
 
     private void upload() {
         titleMissing = draft.title().isBlank();
-        findUnreadableImages();
         refreshSource();
         if (!titleMissing && canUpload()) {
             SENDER.send(draft, draft.build().source()::submit);
@@ -390,6 +423,7 @@ public class UploadScreen extends DialogScreen {
             return new Status(Words.UNREADABLE_SCREENSHOT, GuiColors.ERROR);
         }
         if (titleMissing) return new Status("Title required", GuiColors.ERROR);
+        if (draft.hasLostImage()) return new Status(Words.CAPTURE_FAILED, GuiColors.ERROR);
         return draft.failure() == null ? null : new Status(draft.failure(), GuiColors.ERROR);
     }
 

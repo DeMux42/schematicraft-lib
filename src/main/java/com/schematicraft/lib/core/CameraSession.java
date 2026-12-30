@@ -5,7 +5,9 @@ import java.nio.file.Path;
 public final class CameraSession {
     public interface Destination {
         int count();
-        void add(Path screenshot);
+        void saving();
+        void saved(Path screenshot);
+        void lost(boolean shown);
         void finished();
         void interrupted();
     }
@@ -40,13 +42,18 @@ public final class CameraSession {
         return take;
     }
 
-    public void saved(Path screenshot, long now) {
-        destination.add(screenshot);
+    public void captured(long now) {
+        destination.saving();
         tried(now, false);
+    }
+
+    public void saved(Path screenshot) {
+        destination.saved(screenshot);
     }
 
     public void failed(long now) {
         tried(now, true);
+        destination.lost(!ended);
     }
 
     private void tried(long now, boolean failed) {

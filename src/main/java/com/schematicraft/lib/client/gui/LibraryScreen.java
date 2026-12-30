@@ -4,15 +4,16 @@ import com.mojang.logging.LogUtils;
 import com.schematicraft.lib.client.CameraMode;
 import com.schematicraft.lib.client.ClientAccount;
 import com.schematicraft.lib.client.ThumbnailCache;
+import com.schematicraft.lib.client.preview.SchematicPreviewRenderer;
 import com.schematicraft.lib.config.ModConfig;
 import com.schematicraft.lib.core.ApiFailure;
 import com.schematicraft.lib.core.BundleEntry;
-import com.schematicraft.lib.core.CameraSession;
 import com.schematicraft.lib.core.DiscoverSearch;
 import com.schematicraft.lib.core.DiscoverState;
 import com.schematicraft.lib.core.DoubleClick;
 import com.schematicraft.lib.core.FocusRing;
 import com.schematicraft.lib.core.HeldKeys;
+import com.schematicraft.lib.core.ImageScale;
 import com.schematicraft.lib.core.LibraryState;
 import com.schematicraft.lib.core.RowLayout;
 import com.schematicraft.lib.core.SchematicEntry;
@@ -32,10 +33,11 @@ import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 
 import javax.annotation.Nullable;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 
 public class LibraryScreen extends Screen implements SchematicraftScreen, SchematicLoader.Display {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -101,30 +103,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     private final DoubleClick tileClicks = new DoubleClick();
     private boolean uploadReady = false;
     private int sourceRefreshIn = 0;
-
-    private record BuildShots(String schematicId, List<Path> images, EditorJourney journey)
-            implements CameraSession.Destination {
-        @Override
-        public int count() {
-            return images.size();
-        }
-
-        @Override
-        public void add(Path screenshot) {
-            images.add(screenshot);
-        }
-
-        @Override
-        public void finished() {
-            if (!images.isEmpty()) {
-                queueStatus("Screenshots captured", GuiColors.SUCCESS, 3000);
-            }
-            Minecraft.getInstance().setScreen(new LibraryScreen(journey));
-        }
-
-        @Override
-        public void interrupted() { }
-    }
 
     private List<Component> pendingTooltip = null;
     private int tooltipX, tooltipY;
@@ -284,7 +262,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         discoverRevision = discover.revision();
         if (accountChanged) {
             previewExpanded = false;
-            lastPreparedSchematicId = null;
             showScopeText();
         }
 
@@ -773,18 +750,12 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         graphics.fill(PREVIEW_X, previewTop, previewRight, previewTop + previewH, 0xFF0A0A0A);
 
         if (selected != null) {
-            var cache = com.schematicraft.lib.core.SchematicDataCache.get();
-            var renderer = com.schematicraft.lib.client.preview.SchematicPreviewRenderer.get();
+            var renderer = SchematicPreviewRenderer.get();
 
-            if (cache.has(selected.id())) {
-                ensurePreviewPrepared(selected.id());
-                if (renderer.isReady()) {
-                    graphics.flush();
-                    renderer.renderAutoRotate(graphics, PREVIEW_X + 1, previewTop + 1,
-                            PREVIEW_W - 2, previewH - 2);
-                } else {
-                    renderThumbnailPreview(graphics, selected, previewTop, previewH);
-                }
+            if (renderer.isReady(selected.id())) {
+                graphics.flush();
+                renderer.renderAutoRotate(graphics, selected.id(), PREVIEW_X + 1, previewTop + 1,
+                        PREVIEW_W - 2, previewH - 2);
             } else {
                 renderThumbnailPreview(graphics, selected, previewTop, previewH);
             }
@@ -1368,7 +1339,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     public boolean mouseScrolled(double mouseX, double mouseY,
                                   double scrollX, double scrollY) {
         if (previewExpanded) {
-            com.schematicraft.lib.client.preview.SchematicPreviewRenderer.get().zoom((float) scrollY);
+            SchematicPreviewRenderer.get().zoom((float) scrollY);
             return true;
         }
         if (mouseY >= gridTop && mouseY < gridBottom) {
@@ -1385,8 +1356,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
                                  double dragX, double dragY) {
         if (previewExpanded && button == 0) {
             previewDragged += Math.abs(dragX) + Math.abs(dragY);
-            com.schematicraft.lib.client.preview.SchematicPreviewRenderer.get()
-                    .drag((float) dragX, (float) dragY);
+            SchematicPreviewRenderer.get().drag((float) dragX, (float) dragY);
             return true;
         }
         return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
@@ -1446,26 +1416,19 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         setStatus(reason, GuiColors.ERROR, 8000);
     }
 
-    public record LoadResult(boolean success, boolean confirmed, int blocksLoaded,
+    public record LoadResult(boolean success, boolean confirmed,
                              List<String> droppedBlockTypes, @Nullable String reason) {
-        public static LoadResult success(int blocksLoaded) {
-            return new LoadResult(true, true, blocksLoaded, List.of(), null);
+        public static LoadResult saved() {
+            return new LoadResult(true, true, List.of(), null);
         }
-        public static LoadResult partial(int blocksLoaded, List<String> droppedBlockTypes) {
-            return new LoadResult(true, true, blocksLoaded, droppedBlockTypes, null);
-        }
-        public static LoadResult dispatched(int blocksLoaded) {
-            return new LoadResult(true, false, blocksLoaded, List.of(), null);
-        }
-        public static LoadResult dispatchedPartial(
-                int blocksLoaded, List<String> droppedBlockTypes) {
-            return new LoadResult(true, false, blocksLoaded, droppedBlockTypes, null);
+        public static LoadResult dispatched(List<String> droppedBlockTypes) {
+            return new LoadResult(true, false, droppedBlockTypes, null);
         }
         public static LoadResult failure(String reason) {
-            return new LoadResult(false, false, 0, List.of(), reason);
+            return new LoadResult(false, false, List.of(), reason);
         }
         public static LoadResult failure() {
-            return new LoadResult(false, false, 0, List.of(), null);
+            return failure(null);
         }
         public boolean hasDroppedBlocks() {
             return !droppedBlockTypes.isEmpty();
@@ -1474,7 +1437,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
 
     @FunctionalInterface
     public interface LoadHandler {
-        LoadResult load(TargetDevice target, byte[] schematicData, String schematicName);
+        CompletableFuture<LoadResult> load(TargetDevice target, SchematicDownload download,
+                                           String schematicName, BooleanSupplier wanted);
     }
 
     private static final java.util.Map<TargetDevice.Type, LoadHandler> loadHandlers =
@@ -1521,7 +1485,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             return;
         }
 
-        CameraMode.start(new BuildShots(selected.id(), new ArrayList<>(), journey));
+        CameraMode.start(new LibraryShots(journey));
     }
 
     private void openUploadScreen() {
@@ -1642,21 +1606,23 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
                 (int) mouseY - gridTop + gridState.getScrollOffset());
     }
 
-    private String lastPreparedSchematicId = null;
-
     private void togglePreviewExpand() {
         previewExpanded = !previewExpanded;
         previewPressed = false;
         if (previewExpanded) {
-            com.schematicraft.lib.client.preview.SchematicPreviewRenderer.get().resetView();
+            SchematicPreviewRenderer.get().resetView();
         }
     }
 
     private void renderPreviewOverlay(GuiGraphics graphics, int mouseX, int mouseY) {
         if (!previewExpanded) return;
 
-        var renderer = com.schematicraft.lib.client.preview.SchematicPreviewRenderer.get();
-        if (!renderer.isReady()) { previewExpanded = false; return; }
+        var renderer = SchematicPreviewRenderer.get();
+        SchematicEntry selected = gridState.getSelectedSchematic();
+        if (selected == null || !renderer.isReady(selected.id())) {
+            previewExpanded = false;
+            return;
+        }
 
         graphics.fill(0, 0, this.width, this.height, 0xC0000000);
 
@@ -1669,34 +1635,22 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         graphics.fill(px, py, px + pw, py + ph, 0xFF0A0A0A);
 
         graphics.flush();
-        renderer.renderInteractive(graphics, px, py, pw, ph);
+        renderer.renderInteractive(graphics, selected.id(), px, py, pw, ph);
 
         graphics.drawCenteredString(this.font, "Drag to rotate, scroll to zoom, click/Esc to close",
                 this.width / 2, py + ph + 8, GuiColors.TEXT_DIM);
     }
 
-    private void ensurePreviewPrepared(String schematicId) {
-        if (schematicId.equals(lastPreparedSchematicId)) return;
-
-        var cache = com.schematicraft.lib.core.SchematicDataCache.get();
-        byte[] data = cache.get(schematicId);
-        if (data == null) return;
-
-        var previewData = com.schematicraft.lib.client.preview.PreviewDataParser.parse(data);
-        if (previewData == null) return;
-
-        com.schematicraft.lib.client.preview.SchematicPreviewRenderer.get()
-                .prepare(previewData, schematicId);
-        lastPreparedSchematicId = schematicId;
-    }
-
     private void renderThumbnailPreview(GuiGraphics graphics, SchematicEntry selected,
                                          int previewTop, int previewH) {
-        ResourceLocation tex = ThumbnailCache.get().getTexture(
+        ThumbnailCache.Thumbnail image = ThumbnailCache.get().get(
                 selected.id(), selected.thumbnailUrl());
-        if (tex != null) {
-            graphics.blit(tex, PREVIEW_X + 1, previewTop + 1, 0, 0,
-                    PREVIEW_W - 2, previewH - 2, PREVIEW_W - 2, previewH - 2);
+        if (image != null) {
+            ImageScale.Size fitted = ImageScale.fit(image.width(), image.height(),
+                    PREVIEW_W - 2, previewH - 2);
+            graphics.blit(image.location(), PREVIEW_X + (PREVIEW_W - fitted.width()) / 2,
+                    previewTop + (previewH - fitted.height()) / 2, 0, 0,
+                    fitted.width(), fitted.height(), fitted.width(), fitted.height());
         } else {
             graphics.drawCenteredString(this.font, "Preview",
                     PREVIEW_X + PREVIEW_W / 2, previewTop + previewH / 2 - 4, GuiColors.TEXT_DIM);

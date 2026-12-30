@@ -13,10 +13,6 @@ public record PaletteEntry(
         String scope,
         int revision
 ) {
-    public boolean isEmpty() {
-        return mappings == null || mappings.isEmpty();
-    }
-
     public int mappingCount() {
         return mappings != null ? mappings.size() : 0;
     }

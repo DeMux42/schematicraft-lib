@@ -5,8 +5,9 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
 import com.schematicraft.lib.client.gui.Words;
+import com.schematicraft.lib.core.BackgroundWork;
 import com.schematicraft.lib.core.CameraSession;
-import com.schematicraft.lib.core.TempFiles;
+import com.schematicraft.lib.core.ScreenshotSaver;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.PauseScreen;
@@ -18,7 +19,6 @@ import org.slf4j.Logger;
 
 import javax.annotation.Nullable;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.function.Consumer;
 
@@ -26,6 +26,36 @@ public class CameraMode {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final int ESC_KEY = 256;
     private static final int FLASH_DURATION_TICKS = 15;
+    private static final Path FOLDER = Path.of("schematicraft_screenshots");
+    private static final ScreenshotSaver SAVER = new ScreenshotSaver(BackgroundWork.FILES,
+            task -> Minecraft.getInstance().execute(task), System::currentTimeMillis,
+            failure -> LOGGER.warn("Screenshot could not be saved", failure));
+
+    private record Frame(NativeImage pixels) implements ScreenshotSaver.Image {
+        private static Frame read(RenderTarget screen) {
+            NativeImage pixels = new NativeImage(screen.width, screen.height, false);
+            try {
+                screen.bindRead();
+                pixels.downloadTexture(0, false);
+                screen.unbindRead();
+                return new Frame(pixels);
+            } catch (RuntimeException e) {
+                pixels.close();
+                throw e;
+            }
+        }
+
+        @Override
+        public void writeTo(Path file) throws IOException {
+            pixels.flipY();
+            pixels.writeToFile(file);
+        }
+
+        @Override
+        public void close() {
+            pixels.close();
+        }
+    }
 
     private static boolean eventsRegistered = false;
     @Nullable private static CameraSession session;
@@ -133,23 +163,17 @@ public class CameraMode {
     }
 
     private static void captureScreenshot(CameraSession target) {
-        RenderTarget fb = Minecraft.getInstance().getMainRenderTarget();
-        Path dir = Path.of("schematicraft_screenshots");
-        Path out = dir.resolve("sc_" + System.currentTimeMillis() + ".png");
-        try (NativeImage image = new NativeImage(fb.width, fb.height, false)) {
-            Files.createDirectories(dir);
-            fb.bindRead();
-            image.downloadTexture(0, false);
-            fb.unbindRead();
-            image.flipY();
-            image.writeToFile(out);
-        } catch (IOException | RuntimeException e) {
-            LOGGER.warn("Screenshot could not be saved", e);
-            TempFiles.delete(out);
-            target.failed(System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        target.captured(now);
+        Frame frame;
+        try {
+            frame = Frame.read(Minecraft.getInstance().getMainRenderTarget());
+        } catch (RuntimeException e) {
+            LOGGER.warn("Screenshot could not be read", e);
+            target.failed(now);
             return;
         }
-        target.saved(out, System.currentTimeMillis());
+        SAVER.save(frame, FOLDER.resolve("sc_" + now + ".png"), target);
         flashTimer = FLASH_DURATION_TICKS;
     }
 }

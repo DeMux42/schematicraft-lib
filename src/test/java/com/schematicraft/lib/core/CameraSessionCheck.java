@@ -13,7 +13,9 @@ public final class CameraSessionCheck {
         private final List<String> endings = new ArrayList<>();
 
         @Override public int count() { return shots.size(); }
-        @Override public void add(Path screenshot) { shots.add(screenshot); }
+        @Override public void saving() { }
+        @Override public void saved(Path screenshot) { shots.add(screenshot); }
+        @Override public void lost(boolean shown) { }
         @Override public void finished() { endings.add("finished " + shots.size()); }
         @Override public void interrupted() { endings.add("interrupted " + shots.size()); }
     }
@@ -36,7 +38,8 @@ public final class CameraSessionCheck {
             CHECKS.eq("a second click waits for shot " + shot, false, camera.arm(now));
             CHECKS.eq("shot " + shot + " is captured once", List.of(true, false),
                     List.of(camera.takeArmed(), camera.takeArmed()));
-            camera.saved(Path.of(shot + ".png"), now);
+            camera.captured(now);
+            camera.saved(Path.of(shot + ".png"));
             CHECKS.eq("shot " + shot + " is counted", true,
                     camera.caption(now).contains(shot + "/5"));
             CHECKS.eq("the camera rests after shot " + shot, false, camera.arm(now + 999));
@@ -57,7 +60,8 @@ public final class CameraSessionCheck {
         CHECKS.eq("a failed save shows no count", false, camera.caption(0).contains("/5"));
         CHECKS.eq("the message clears", false, camera.caption(3000).contains(SAVE_FAILED));
         CHECKS.eq("another try is allowed", true, camera.arm(1000));
-        camera.saved(Path.of("1.png"), 1000);
+        camera.captured(1000);
+        camera.saved(Path.of("1.png"));
         CHECKS.eq("a later success replaces the message", true,
                 camera.caption(1000).contains("1/5"));
     }
@@ -72,7 +76,8 @@ public final class CameraSessionCheck {
 
         Album interrupted = new Album();
         CameraSession cut = new CameraSession(interrupted, SAVE_FAILED);
-        cut.saved(Path.of("1.png"), 0);
+        cut.captured(0);
+        cut.saved(Path.of("1.png"));
         cut.interrupt();
         cut.finish();
         CHECKS.eq("an interruption keeps the shots and never finishes",

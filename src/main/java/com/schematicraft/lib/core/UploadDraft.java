@@ -17,6 +17,8 @@ public final class UploadDraft<S> {
     private String title = "";
     private String description = "";
     private boolean sending;
+    private int imagesBeingSaved;
+    private boolean imageLost;
     @Nullable private String failure;
 
     UploadDraft(@Nullable Build<S> build, @Nullable String startingBundleId) {
@@ -31,11 +33,14 @@ public final class UploadDraft<S> {
     public String title() { return title; }
     public String description() { return description; }
     public List<Path> images() { return Collections.unmodifiableList(images); }
+    public int imageCount() { return images.size() + imagesBeingSaved; }
+    public boolean isSavingImages() { return imagesBeingSaved > 0; }
+    public boolean hasLostImage() { return imageLost; }
     public boolean isSending() { return sending; }
     @Nullable public String failure() { return failure; }
 
     public boolean isChanged() {
-        return !title.isBlank() || !description.isBlank() || !images.isEmpty()
+        return !title.isBlank() || !description.isBlank() || imageCount() > 0
                 || !Objects.equals(bundleId, startingBundleId);
     }
 
@@ -46,13 +51,29 @@ public final class UploadDraft<S> {
     public void setTitle(String text) { title = text; }
     public void setDescription(String text) { description = text; }
     public void setBundleId(@Nullable String id) { bundleId = id; }
-    public void addImage(Path image) { images.add(image); }
+
+    public void imageBeingSaved() {
+        imagesBeingSaved++;
+        imageLost = false;
+    }
+
+    public void imageSaved(Path image) {
+        imagesBeingSaved--;
+        images.add(image);
+    }
+
+    public void imageLost(boolean shown) {
+        imagesBeingSaved--;
+        imageLost = !shown;
+    }
+
     public void removeImage(Path image) { images.remove(image); }
 
     @Nullable
     public UploadRequest startSending() {
-        if (sending || build == null || title.isBlank()) return null;
+        if (sending || isSavingImages() || build == null || title.isBlank()) return null;
         sending = true;
+        imageLost = false;
         failure = null;
         return new UploadRequest(build.id(), title.trim(), description.trim(),
                 bundleId, List.copyOf(images));

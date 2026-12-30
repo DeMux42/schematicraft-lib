@@ -2,9 +2,11 @@ package com.schematicraft.lib.client.gui;
 
 import com.mojang.logging.LogUtils;
 import com.schematicraft.lib.client.ClientAccount;
+import com.schematicraft.lib.client.preview.SchematicPreviewRenderer;
+import com.schematicraft.lib.client.preview.TemplateReader;
 import com.schematicraft.lib.core.ApiFailure;
+import com.schematicraft.lib.core.BackgroundWork;
 import com.schematicraft.lib.core.IngameDownload;
-import com.schematicraft.lib.core.SchematicDataCache;
 import com.schematicraft.lib.core.SchematicEntry;
 import com.schematicraft.lib.network.SchematiCraftAPIWrapper;
 import net.minecraft.client.Minecraft;
@@ -14,8 +16,10 @@ import org.slf4j.Logger;
 
 import javax.annotation.Nullable;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 
-final class SchematicLoader implements GuardedLoad.Host {
+final class SchematicLoader
+        implements GuardedLoad.Host<SchematicDownload, LibraryScreen.LoadResult> {
     interface Display {
         void loadStarted();
         void loadStopped();
@@ -28,8 +32,8 @@ final class SchematicLoader implements GuardedLoad.Host {
     private final Screen screen;
     private final EditorJourney journey;
     private final Display display;
-    private final GuardedLoad load =
-            new GuardedLoad(this, ClientAccount.session(), Minecraft.getInstance());
+    private final GuardedLoad<SchematicDownload, LibraryScreen.LoadResult> load =
+            new GuardedLoad<>(this, ClientAccount.session(), Minecraft.getInstance());
 
     SchematicLoader(Screen screen, EditorJourney journey, Display display) {
         this.screen = screen;
@@ -47,11 +51,6 @@ final class SchematicLoader implements GuardedLoad.Host {
 
     void start(SchematicEntry schematic, @Nullable String paletteId) {
         load.start(request(schematic, paletteId));
-    }
-
-    @Nullable
-    String refusal(SchematicEntry schematic) {
-        return load.refusal(request(schematic, null));
     }
 
     private static GuardedLoad.Request request(SchematicEntry schematic,
@@ -78,12 +77,15 @@ final class SchematicLoader implements GuardedLoad.Host {
     }
 
     @Override
-    public CompletableFuture<IngameDownload.Payload> download(GuardedLoad.Request request,
-                                                              boolean confirm) {
+    public CompletableFuture<SchematicDownload> download(GuardedLoad.Request request,
+                                                         boolean confirm) {
         TargetDevice target = journey.target();
+        String format = target.getDownloadFormat();
         return SchematiCraftAPIWrapper.get().download(request.schematicId(), request.paletteId(),
-                target.getDownloadFormat(), target.getDownloadEditor(), confirm,
-                limits().maxBytes());
+                format, target.getDownloadEditor(), confirm, limits().maxBytes())
+                .thenApplyAsync(payload -> new SchematicDownload(payload.downloadId(),
+                        payload.data(), TemplateReader.read(format, payload.data())),
+                        BackgroundWork.FILES);
     }
 
     @Override
@@ -125,14 +127,32 @@ final class SchematicLoader implements GuardedLoad.Host {
     }
 
     @Override
-    public void ready(GuardedLoad.Request request, IngameDownload.Payload payload) {
+    public CompletableFuture<LibraryScreen.LoadResult> place(GuardedLoad.Request request,
+                                                             SchematicDownload download,
+                                                             BooleanSupplier wanted) {
         if (request.paletteId() == null) {
-            SchematicDataCache.get().put(request.schematicId(), payload.data());
+            SchematicPreviewRenderer.get().remember(request.schematicId(), download.template());
         }
-        LibraryScreen.LoadResult result = dispatch(payload.data(), request.title());
+        LibraryScreen.LoadHandler handler = LibraryScreen.getLoadHandler(journey.target());
+        if (handler == null) {
+            return CompletableFuture.completedFuture(LibraryScreen.LoadResult.failure(
+                    "Loading is not available for " + targetName()));
+        }
+        return CompletableFuture.completedFuture(download)
+                .thenCompose(ready ->
+                        handler.load(journey.target(), ready, request.title(), wanted))
+                .exceptionally(failure -> {
+                    LOGGER.error("Load failed", failure);
+                    return LibraryScreen.LoadResult.failure();
+                });
+    }
+
+    @Override
+    public void placed(GuardedLoad.Request request, SchematicDownload download,
+                       LibraryScreen.LoadResult result) {
         if (result.success()) {
             if (result.confirmed()) {
-                SchematiCraftAPIWrapper.get().submitSuccessFeedback(payload.downloadId());
+                SchematiCraftAPIWrapper.get().submitSuccessFeedback(download.downloadId());
             }
             warnAfterClosing(request, result);
             journey.returnToOrigin();
@@ -142,23 +162,9 @@ final class SchematicLoader implements GuardedLoad.Host {
                 ? result.reason() : "Could not load into " + targetName();
         LOGGER.warn("Load failed for {}: {}", request.schematicId(), reason);
         display.loadFailed(reason);
-        SchematiCraftAPIWrapper.get().submitFailureFeedback(payload.downloadId(),
+        SchematiCraftAPIWrapper.get().submitFailureFeedback(download.downloadId(),
                 "import_error_or_crash",
                 "Load failed. Target: " + journey.target().getType() + ". Reason: " + reason);
-    }
-
-    private LibraryScreen.LoadResult dispatch(byte[] data, String title) {
-        LibraryScreen.LoadHandler handler = LibraryScreen.getLoadHandler(journey.target());
-        if (handler == null) {
-            return LibraryScreen.LoadResult.failure(
-                    "Loading is not available for " + targetName());
-        }
-        try {
-            return handler.load(journey.target(), data, title);
-        } catch (RuntimeException e) {
-            LOGGER.error("Load failed", e);
-            return LibraryScreen.LoadResult.failure();
-        }
     }
 
     private void warnAfterClosing(GuardedLoad.Request request, LibraryScreen.LoadResult result) {

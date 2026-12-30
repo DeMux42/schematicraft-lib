@@ -2,13 +2,18 @@ package com.schematicraft.lib.client;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import com.schematicraft.lib.config.ModConfig;
+import com.schematicraft.lib.core.ImageScale;
+import com.schematicraft.lib.core.ThumbnailStore;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.ResourceLocation;
 
+import javax.annotation.Nullable;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReadParam;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
+import javax.imageio.stream.MemoryCacheImageInputStream;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -21,18 +26,11 @@ import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
 public class ThumbnailCache {
@@ -44,26 +42,27 @@ public class ThumbnailCache {
 
     private static final long MAX_CACHE_BYTES = 64L * 1024 * 1024;
 
+    private static final int MAX_TEXTURE_EDGE = 512;
+
     private static final int MAX_REDIRECTS = 3;
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
 
-    private static final ThumbnailCache INSTANCE = new ThumbnailCache();
-    public static ThumbnailCache get() { return INSTANCE; }
-
-    private final LinkedHashMap<String, CacheEntry> cache = new LinkedHashMap<>(16, 0.75f, true);
-    private final Object cacheLock = new Object();
-    private long cachedBytes = 0L;
-    private volatile int generation = 0;
-
-    private final Map<String, Boolean> pendingMap = new ConcurrentHashMap<>();
-
-    private final ExecutorService executor = Executors.newFixedThreadPool(2, r -> {
+    private static final Executor WORKERS = Executors.newFixedThreadPool(2, r -> {
         Thread t = new Thread(r, "Schematicraft-Thumbnail");
         t.setDaemon(true);
         return t;
     });
+
+    private static final ThumbnailCache INSTANCE = new ThumbnailCache();
+    public static ThumbnailCache get() { return INSTANCE; }
+
+    public record Thumbnail(ResourceLocation location, int width, int height) {}
+
+    private final ThumbnailStore<NativeImage, Thumbnail> store = new ThumbnailStore<>(
+            new Textures(), WORKERS, task -> Minecraft.getInstance().execute(task),
+            () -> System.nanoTime() / 1_000_000, MAX_CACHE_BYTES);
 
     private final HttpClient httpClient = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
@@ -73,89 +72,84 @@ public class ThumbnailCache {
 
     private ThumbnailCache() {}
 
-    private record CacheEntry(ResourceLocation location, int width, int height, long bytes) {}
-
-    public ResourceLocation getTexture(String schematicId, String url) {
-        if (url == null || url.isEmpty()) return null;
-
-        ResourceLocation existing = lookup(schematicId);
-        if (existing != null) return existing;
-
-        if (pendingMap.putIfAbsent(schematicId, true) == null) {
-            int requested = generation;
-            executor.submit(() -> {
-                try {
-                    if (requested == generation) downloadAndRegister(schematicId, url, requested);
-                } finally {
-                    pendingMap.remove(schematicId);
-                }
-            });
-        }
-        return null;
+    @Nullable
+    public Thumbnail get(String schematicId, @Nullable String url) {
+        return url == null || url.isEmpty() ? null : store.get(schematicId, url);
     }
 
-    public int[] getDimensions(String schematicId) {
-        synchronized (cacheLock) {
-            CacheEntry entry = cache.get(schematicId);
-            return entry == null ? null : new int[]{entry.width(), entry.height()};
-        }
-    }
-
-    public void registerLocalFile(String key, Path filePath) {
-        if (lookup(key) != null) return;
-        if (pendingMap.putIfAbsent(key, true) != null) return;
-        int requested = generation;
-
-        executor.submit(() -> {
-            try {
-                long size = Files.size(filePath);
-                if (size > MAX_RESPONSE_BYTES) {
-                    LOGGER.debug("Local thumbnail {} is too large to cache", key);
-                    return;
-                }
-                registerImageBytes(key, Files.readAllBytes(filePath), requested);
-            } catch (Exception e) {
-                LOGGER.debug("Failed to register local file {}: {}", key, e.getMessage());
-            } finally {
-                pendingMap.remove(key);
-            }
-        });
-    }
-
-    public ResourceLocation getLocalTexture(String key) {
-        return lookup(key);
+    @Nullable
+    public ResourceLocation getTexture(String schematicId, @Nullable String url) {
+        Thumbnail thumbnail = get(schematicId, url);
+        return thumbnail == null ? null : thumbnail.location();
     }
 
     public void clear() {
-        List<ResourceLocation> toRelease;
-        generation++;
-        synchronized (cacheLock) {
-            toRelease = new ArrayList<>(cache.size());
-            for (CacheEntry entry : cache.values()) {
-                toRelease.add(entry.location());
+        store.clear();
+    }
+
+    private final class Textures implements ThumbnailStore.Host<NativeImage, Thumbnail> {
+        @Nullable
+        @Override
+        public NativeImage load(String url) throws IOException, InterruptedException {
+            try {
+                byte[] body = fetchBounded(url);
+                BufferedImage image = body == null ? null : decodeBounded(body);
+                return image == null ? null : toNative(image);
+            } catch (IOException | RuntimeException e) {
+                LOGGER.debug("Thumbnail could not be loaded: {}", e.getMessage());
+                throw e;
             }
-            cache.clear();
-            cachedBytes = 0L;
         }
-        pendingMap.clear();
-        releaseAll(toRelease);
+
+        @Override
+        public Thumbnail register(NativeImage image) {
+            DynamicTexture texture = new DynamicTexture(image);
+            try {
+                texture.setFilter(true, false);
+                ResourceLocation location = Minecraft.getInstance().getTextureManager()
+                        .register("schematicraft_thumb", texture);
+                return new Thumbnail(location, image.getWidth(), image.getHeight());
+            } catch (RuntimeException e) {
+                LOGGER.debug("Thumbnail could not be registered: {}", e.getMessage());
+                texture.close();
+                throw e;
+            }
+        }
+
+        @Override
+        public void discard(NativeImage image) {
+            image.close();
+        }
+
+        @Override
+        public void release(Thumbnail thumbnail) {
+            Minecraft.getInstance().getTextureManager().release(thumbnail.location());
+        }
+
+        @Override
+        public long bytes(NativeImage image) {
+            return (long) image.getWidth() * image.getHeight() * 4L;
+        }
     }
 
-    private ResourceLocation lookup(String key) {
-        synchronized (cacheLock) {
-            CacheEntry entry = cache.get(key);
-            return entry == null ? null : entry.location();
-        }
-    }
-
-    private void downloadAndRegister(String schematicId, String url, int requested) {
+    private static NativeImage toNative(BufferedImage image) {
+        int width = image.getWidth();
+        int height = image.getHeight();
+        NativeImage pixels = new NativeImage(width, height, false);
         try {
-            byte[] body = fetchBounded(url);
-            if (body != null) {
-                registerImageBytes(schematicId, body, requested);
+            int[] row = new int[width];
+            for (int y = 0; y < height; y++) {
+                image.getRGB(0, y, width, 1, row, 0, width);
+                for (int x = 0; x < width; x++) {
+                    int argb = row[x];
+                    pixels.setPixelRGBA(x, y, (argb & 0xFF00FF00)
+                            | (argb & 0xFF) << 16 | (argb >> 16) & 0xFF);
+                }
             }
-        } catch (Exception e) {
-            LOGGER.debug("Thumbnail download error for {}: {}", schematicId, e.getMessage());
+            return pixels;
+        } catch (RuntimeException e) {
+            pixels.close();
+            throw e;
         }
     }
 
@@ -295,58 +289,8 @@ public class ThumbnailCache {
         return false;
     }
 
-    private void registerImageBytes(String key, byte[] imageData, int requested) {
-        if (imageData == null || imageData.length == 0) {
-            return;
-        }
-
-        try {
-            BufferedImage buffered = decodeBounded(imageData);
-            if (buffered == null) {
-                return;
-            }
-
-            int w = buffered.getWidth();
-            int h = buffered.getHeight();
-
-            NativeImage nativeImage = new NativeImage(w, h, false);
-            for (int y = 0; y < h; y++) {
-                for (int x = 0; x < w; x++) {
-                    int argb = buffered.getRGB(x, y);
-                    int a = (argb >> 24) & 0xFF;
-                    int r = (argb >> 16) & 0xFF;
-                    int g = (argb >> 8) & 0xFF;
-                    int b = argb & 0xFF;
-                    nativeImage.setPixelRGBA(x, y, (a << 24) | (b << 16) | (g << 8) | r);
-                }
-            }
-
-            Minecraft.getInstance().execute(() -> {
-                if (requested != generation) {
-                    nativeImage.close();
-                    return;
-                }
-                try {
-                    DynamicTexture texture = new DynamicTexture(nativeImage);
-                    ResourceLocation loc = Minecraft.getInstance().getTextureManager()
-                            .register("schematicraft_thumb_" + key.replaceAll("[^a-zA-Z0-9_]", "_"), texture);
-                    put(key, loc, w, h);
-                } catch (Exception e) {
-                    LOGGER.debug("Failed to register texture for {}: {}", key, e.getMessage());
-                    nativeImage.close();
-                }
-            });
-        } catch (Exception e) {
-            LOGGER.debug("Failed to process image for {}: {}", key, e.getMessage());
-        }
-    }
-
     private static BufferedImage decodeBounded(byte[] imageData) throws IOException {
-        try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(imageData))) {
-            if (input == null) {
-                return null;
-            }
-
+        try (ImageInputStream input = new MemoryCacheImageInputStream(new ByteArrayInputStream(imageData))) {
             Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
             if (!readers.hasNext()) {
                 LOGGER.debug("No image reader for thumbnail data");
@@ -356,58 +300,20 @@ public class ThumbnailCache {
             ImageReader reader = readers.next();
             try {
                 reader.setInput(input, true, true);
-                long pixels = (long) reader.getWidth(0) * reader.getHeight(0);
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                long pixels = (long) width * height;
                 if (pixels > MAX_IMAGE_PIXELS) {
                     LOGGER.debug("Thumbnail exceeded the {} pixel limit", MAX_IMAGE_PIXELS);
                     return null;
                 }
-                return reader.read(0);
+                ImageReadParam sampling = reader.getDefaultReadParam();
+                int step = ImageScale.decodeStep(width, height, MAX_TEXTURE_EDGE);
+                sampling.setSourceSubsampling(step, step, 0, 0);
+                return ImageScale.shrinkWithin(reader.read(0, sampling), MAX_TEXTURE_EDGE);
             } finally {
                 reader.dispose();
             }
         }
-    }
-
-    private void put(String key, ResourceLocation location, int width, int height) {
-        long bytes = (long) width * height * 4L;
-        List<ResourceLocation> evicted = new ArrayList<>();
-
-        synchronized (cacheLock) {
-            CacheEntry previous = cache.put(key, new CacheEntry(location, width, height, bytes));
-            if (previous != null) {
-                cachedBytes -= previous.bytes();
-                evicted.add(previous.location());
-            }
-            cachedBytes += bytes;
-
-            Iterator<Map.Entry<String, CacheEntry>> it = cache.entrySet().iterator();
-            while (cachedBytes > MAX_CACHE_BYTES && it.hasNext()) {
-                Map.Entry<String, CacheEntry> oldest = it.next();
-                if (oldest.getKey().equals(key)) {
-                    continue;
-                }
-                cachedBytes -= oldest.getValue().bytes();
-                evicted.add(oldest.getValue().location());
-                it.remove();
-            }
-        }
-
-        releaseAll(evicted);
-    }
-
-    private static void releaseAll(List<ResourceLocation> locations) {
-        if (locations.isEmpty()) {
-            return;
-        }
-        Minecraft client = Minecraft.getInstance();
-        client.execute(() -> {
-            for (ResourceLocation location : locations) {
-                try {
-                    client.getTextureManager().release(location);
-                } catch (Exception e) {
-                    LOGGER.debug("Failed to release texture: {}", e.getMessage());
-                }
-            }
-        });
     }
 }
