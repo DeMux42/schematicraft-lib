@@ -8,6 +8,7 @@ import com.schematicraft.lib.core.ApiJsonParser;
 import com.schematicraft.lib.core.IngameDownload;
 import com.schematicraft.lib.core.LibraryState;
 import com.schematicraft.lib.core.TempFiles;
+import com.schematicraft.lib.core.UploadOutcome;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
 import org.slf4j.Logger;
@@ -60,16 +61,21 @@ public class SchematiCraftAPIWrapper {
     public CompletableFuture<Boolean> uploadFile(
             Path file, String title, String description, String minecraftVersion,
             String loader, String bundleId, List<Path> images) {
+        return sendFile(file, title, description, minecraftVersion, loader, bundleId, images)
+                .thenApply(outcome -> outcome == UploadOutcome.DUPLICATE);
+    }
+
+    public CompletableFuture<UploadOutcome> sendFile(
+            Path file, String title, String description, String minecraftVersion,
+            String loader, String bundleId, List<Path> images) {
         SchematiCraftAPI client = createClient();
         return runAsync(() -> {
             if (file == null || !Files.isRegularFile(file)) {
                 throw new IllegalStateException("Upload file is no longer available");
             }
-            String response = client.upload(
+            return ApiJsonParser.parseUpload(client.upload(
                     file, title, description, minecraftVersion, loader, null,
-                    false, bundleId, images);
-            LibraryState.get().invalidateLibrary();
-            return response != null && response.contains("\"isDuplicate\":true");
+                    false, bundleId, images), bundleId);
         });
     }
 

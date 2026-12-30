@@ -27,6 +27,7 @@ public final class ClientAccount {
             DiscoverState.get().reset();
             LibraryScreen.forgetAccount();
             UploadScreen.clearDraft();
+            CameraMode.cancel();
             SchematicDataCache.get().clear();
             SchematicPreviewRenderer.get().clear();
             ThumbnailCache.get().clear();

@@ -3,6 +3,7 @@ package com.schematicraft.lib.core;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 public class LibraryState {
     private static final LibraryState INSTANCE = new LibraryState();
@@ -78,6 +79,13 @@ public class LibraryState {
             options.add(new BundleOption(b.id(), b.name()));
         }
         return options;
+    }
+
+    @Nullable
+    public BundleOption findBundleOption(@Nullable String id) {
+        return getBundleOptions().stream()
+                .filter(option -> Objects.equals(option.id(), id))
+                .findFirst().orElse(null);
     }
 
     public record BundleOption(String id, String name) {

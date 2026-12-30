@@ -7,6 +7,7 @@ import com.schematicraft.lib.client.ThumbnailCache;
 import com.schematicraft.lib.config.ModConfig;
 import com.schematicraft.lib.core.ApiFailure;
 import com.schematicraft.lib.core.BundleEntry;
+import com.schematicraft.lib.core.CameraSession;
 import com.schematicraft.lib.core.DiscoverSearch;
 import com.schematicraft.lib.core.DiscoverState;
 import com.schematicraft.lib.core.DoubleClick;
@@ -101,11 +102,29 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     private boolean uploadReady = false;
     private int sourceRefreshIn = 0;
 
-    private static boolean pendingCameraReopen = false;
-    private static List<Path> pendingCameraImages = null;
-    private static String pendingCameraSchematicId = null;
-    private static String pendingCameraSchematicTitle = null;
-    private static EditorJourney pendingCameraJourney = null;
+    private record BuildShots(String schematicId, List<Path> images, EditorJourney journey)
+            implements CameraSession.Destination {
+        @Override
+        public int count() {
+            return images.size();
+        }
+
+        @Override
+        public void add(Path screenshot) {
+            images.add(screenshot);
+        }
+
+        @Override
+        public void finished() {
+            if (!images.isEmpty()) {
+                queueStatus("Screenshots captured", GuiColors.SUCCESS, 3000);
+            }
+            Minecraft.getInstance().setScreen(new LibraryScreen(journey));
+        }
+
+        @Override
+        public void interrupted() { }
+    }
 
     private List<Component> pendingTooltip = null;
     private int tooltipX, tooltipY;
@@ -189,11 +208,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
                 BUNDLE_HEADER_H, TILE_GAP), gridViewHeight());
         refreshReadiness();
 
-        if (pendingCameraReopen) {
-            pendingCameraReopen = false;
-            setStatus("Screenshots captured", GuiColors.SUCCESS, 3000);
-        }
-
         if (handoffStatus != null) {
             setStatus(handoffStatus, handoffStatusColor, handoffStatusDurationMs);
             handoffStatus = null;
@@ -213,9 +227,16 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         handoffStatusDurationMs = durationMs;
     }
 
+    static void announce(String text, int color) {
+        if (Minecraft.getInstance().screen instanceof LibraryScreen library) {
+            library.setStatus(text, color, 4000);
+        } else {
+            queueStatus(text, color, 4000);
+        }
+    }
+
     public static void forgetAccount() {
         handoffStatus = null;
-        clearPendingCameraState();
         GridState.forgetAccount();
     }
 
@@ -847,18 +868,20 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
 
         int uploadBtnX = INFO_X + LOAD_BTN_W + BTN_GAP;
         UploadSource uploadSource = journey.uploadSource();
-        boolean uploadEnabled = uploadReady;
+        boolean resumes = UploadScreen.DESK.holdsWork();
+        boolean uploadEnabled = resumes || uploadReady;
+        int uploadBtnW = uploadBtnW();
         int uploadBg = uploadEnabled ? GuiColors.BTN_UPLOAD_BG : GuiColors.BTN_BG;
         int uploadBorder = uploadEnabled ? GuiColors.BTN_UPLOAD_BORDER : GuiColors.BORDER_DARK;
         int uploadText = uploadEnabled ? GuiColors.BTN_UPLOAD_TEXT : GuiColors.TEXT_DISABLED;
-        graphics.fill(uploadBtnX, btnY, uploadBtnX + ACTION_BTN_W,
+        graphics.fill(uploadBtnX, btnY, uploadBtnX + uploadBtnW,
                 btnY + ACTION_BTN_H, uploadBg);
-        drawBorder(graphics, uploadBtnX, btnY, ACTION_BTN_W,
+        drawBorder(graphics, uploadBtnX, btnY, uploadBtnW,
                 ACTION_BTN_H, uploadBorder);
-        graphics.drawCenteredString(this.font, "Upload",
-                uploadBtnX + ACTION_BTN_W / 2, btnY + 4, uploadText);
+        graphics.drawCenteredString(this.font, resumes ? Words.RESUME_UPLOAD : "Upload",
+                uploadBtnX + uploadBtnW / 2, btnY + 4, uploadText);
 
-        if (isOver(mouseX, mouseY, uploadBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
+        if (!resumes && isOver(mouseX, mouseY, uploadBtnX, btnY, uploadBtnW, ACTION_BTN_H)) {
             String sourceLine = uploadSource == null
                     ? "No upload source here"
                     : (uploadEnabled ? "From " + uploadSource.displayName()
@@ -870,7 +893,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             ), mouseX, mouseY);
         }
 
-        int camBtnX = uploadBtnX + ACTION_BTN_W + BTN_GAP;
+        int camBtnX = uploadBtnX + uploadBtnW() + BTN_GAP;
         graphics.fill(camBtnX, btnY, camBtnX + ACTION_BTN_W,
                 btnY + ACTION_BTN_H, GuiColors.BTN_CAMERA_BG);
         drawBorder(graphics, camBtnX, btnY, ACTION_BTN_W,
@@ -880,9 +903,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
 
         if (isOver(mouseX, mouseY, camBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
             scheduleTooltip(List.of(
-                    Component.literal("Enter camera mode"),
-                    Component.literal("\u00a78Take screenshots for upload"),
-                    Component.literal("\u00a78Shortcut: Ctrl+K")
+                    Component.literal(Words.TAKE_SCREENSHOTS),
+                    Component.literal("\u00a78" + Words.CAMERA_SHORTCUT)
             ), mouseX, mouseY);
         }
 
@@ -913,7 +935,11 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
                 case ACTION_CAMERA -> camBtnX;
                 default -> palBtnX;
             };
-            int ringW = actionFocus == ACTION_LOAD ? LOAD_BTN_W : ACTION_BTN_W;
+            int ringW = switch (actionFocus) {
+                case ACTION_LOAD -> LOAD_BTN_W;
+                case ACTION_UPLOAD -> uploadBtnW;
+                default -> ACTION_BTN_W;
+            };
             drawBorder(graphics, ringX - 1, btnY - 1, ringW + 2, ACTION_BTN_H + 2,
                     GuiColors.SELECTED);
         }
@@ -1274,7 +1300,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         boolean hasSelection = selected != null;
         return switch (action) {
             case ACTION_LOAD -> !loader.isRunning() && visibleLoadRefusal(selected) == null;
-            case ACTION_UPLOAD -> uploadReady;
+            case ACTION_UPLOAD -> uploadReady || UploadScreen.DESK.holdsWork();
             case ACTION_CAMERA, ACTION_PALETTE -> hasSelection;
             default -> true;
         };
@@ -1495,35 +1521,34 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             return;
         }
 
-        pendingCameraReopen = true;
-        pendingCameraImages = new ArrayList<>();
-        pendingCameraSchematicId = selected.id();
-        pendingCameraSchematicTitle = selected.title();
-        pendingCameraJourney = journey;
-
-        this.minecraft.setScreen(null);
-        CameraMode.start(pendingCameraImages, () -> {
-            Minecraft.getInstance().execute(() -> {
-                EditorJourney reopen = pendingCameraJourney != null
-                        ? pendingCameraJourney : EditorJourney.browse();
-                pendingCameraJourney = null;
-                Minecraft.getInstance().setScreen(new LibraryScreen(reopen));
-            });
-        });
+        CameraMode.start(new BuildShots(selected.id(), new ArrayList<>(), journey));
     }
 
     private void openUploadScreen() {
-        UploadSource source = journey.uploadSource();
-        if (source == null) {
-            setStatus("No upload source in this editor context",
-                    GuiColors.WARNING, 3000);
-            return;
+        if (!UploadScreen.DESK.holdsWork()) {
+            UploadSource source = journey.uploadSource();
+            if (source == null) {
+                setStatus(Words.NO_UPLOAD_SOURCE, GuiColors.WARNING, 3000);
+                return;
+            }
+            if (!source.isReady()) {
+                setStatus(source.emptyHint(), GuiColors.WARNING, 4000);
+                return;
+            }
         }
-        if (!source.isReady()) {
-            setStatus(source.emptyHint(), GuiColors.WARNING, 4000);
-            return;
-        }
-        Minecraft.getInstance().setScreen(new UploadScreen(source, journey));
+        UploadScreen.open(journey, openBundleId());
+    }
+
+    @Nullable
+    private String openBundleId() {
+        int index = gridState.getActiveBundleIndex();
+        return gridState.isDiscover() || index < 0
+                ? null : gridState.getPinnedBundles().get(index).id();
+    }
+
+    private int uploadBtnW() {
+        return UploadScreen.DESK.holdsWork()
+                ? this.font.width(Words.RESUME_UPLOAD) + BTN_GAP * 2 : ACTION_BTN_W;
     }
 
     private void openPaletteScreen() {
@@ -1587,12 +1612,12 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
         }
 
         int uploadBtnX = INFO_X + LOAD_BTN_W + BTN_GAP;
-        if (isOver(mx, my, uploadBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
+        if (isOver(mx, my, uploadBtnX, btnY, uploadBtnW(), ACTION_BTN_H)) {
             openUploadScreen();
             return;
         }
 
-        int camBtnX = uploadBtnX + ACTION_BTN_W + BTN_GAP;
+        int camBtnX = uploadBtnX + uploadBtnW() + BTN_GAP;
         if (isOver(mx, my, camBtnX, btnY, ACTION_BTN_W, ACTION_BTN_H)) {
             enterCameraMode();
             return;
@@ -1740,28 +1765,5 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             if (b.id().equals(bundleId)) return b.name();
         }
         return null;
-    }
-
-    @Nullable
-    public static List<Path> getPendingCameraImages() {
-        return pendingCameraImages;
-    }
-
-    @Nullable
-    public static String getPendingCameraSchematicId() {
-        return pendingCameraSchematicId;
-    }
-
-    @Nullable
-    public static String getPendingCameraSchematicTitle() {
-        return pendingCameraSchematicTitle;
-    }
-
-    public static void clearPendingCameraState() {
-        pendingCameraReopen = false;
-        pendingCameraImages = null;
-        pendingCameraSchematicId = null;
-        pendingCameraSchematicTitle = null;
-        pendingCameraJourney = null;
     }
 }

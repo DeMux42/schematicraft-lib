@@ -2,6 +2,7 @@ package com.schematicraft.lib.core;
 
 import com.schematicraft.api.SchematiCraftAPI;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 
 public record ApiFailure(Kind kind, String message) {
@@ -41,6 +42,18 @@ public record ApiFailure(Kind kind, String message) {
             case 429 -> new ApiFailure(Kind.THROTTLED, IngameDownload.refusal(429, null));
             default -> new ApiFailure(status >= 500 ? Kind.UNAVAILABLE : Kind.OTHER, message);
         };
+    }
+
+    @Nullable
+    public static String uploadRefusal(Throwable ex) {
+        if (IngameDownload.causeOf(ex, SchematiCraftAPI.RateLimitException.class) != null) {
+            return IngameDownload.refusal(429, null);
+        }
+        SchematiCraftAPI.APIException api =
+                IngameDownload.causeOf(ex, SchematiCraftAPI.APIException.class);
+        if (api != null) return IngameDownload.serverMessage(api.statusCode, api.body);
+        IllegalStateException local = IngameDownload.causeOf(ex, IllegalStateException.class);
+        return local != null ? local.getMessage() : null;
     }
 
     public static String rootMessage(Throwable ex) {

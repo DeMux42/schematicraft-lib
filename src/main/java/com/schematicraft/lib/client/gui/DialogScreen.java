@@ -40,6 +40,11 @@ abstract class DialogScreen extends Screen implements SchematicraftScreen {
         return super.keyReleased(keyCode, scanCode, modifiers);
     }
 
+    @Override
+    public boolean charTyped(char codePoint, int modifiers) {
+        return heldKeys.ignoresText() || super.charTyped(codePoint, modifiers);
+    }
+
     static boolean isEnter(int keyCode) {
         return keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER;
     }
