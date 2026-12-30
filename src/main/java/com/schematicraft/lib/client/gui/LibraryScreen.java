@@ -7,9 +7,14 @@ import com.schematicraft.lib.client.ThumbnailCache;
 import com.schematicraft.lib.config.ModConfig;
 import com.schematicraft.lib.core.ApiFailure;
 import com.schematicraft.lib.core.BundleEntry;
+import com.schematicraft.lib.core.DiscoverSearch;
 import com.schematicraft.lib.core.DiscoverState;
+import com.schematicraft.lib.core.DoubleClick;
+import com.schematicraft.lib.core.FocusRing;
+import com.schematicraft.lib.core.HeldKeys;
 import com.schematicraft.lib.core.IngameDownload;
 import com.schematicraft.lib.core.LibraryState;
+import com.schematicraft.lib.core.RowLayout;
 import com.schematicraft.lib.core.SchematicEntry;
 import com.schematicraft.lib.network.SchematiCraftAPIWrapper;
 import net.minecraft.client.Minecraft;
@@ -28,6 +33,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 public class LibraryScreen extends Screen implements SchematicraftScreen {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -62,8 +68,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     private static final int TARGET_ICON_SIZE = 16;
     private static final int TARGET_SLOT_GAP = 9;
     private static final String PLUS_LABEL = "+";
-    private static final int SEARCH_DEBOUNCE_MS = 150;
-    private static final int DOUBLE_CLICK_MS = 400;
+    private static final int SOURCE_REFRESH_TICKS = 10;
+    private static final double DRAG_THRESHOLD = 3;
     static final String RETRY_LABEL = "Press Enter to try again";
     private static final int RETRY_PAD = 12;
     private static final int RETRY_H = 20;
@@ -76,7 +82,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     private int tileSize;
     private int tileThumbH;
     private int tileTotalH;
-    private int maxScroll;
     private int btnY;
 
     private final GridState gridState = new GridState();
@@ -86,11 +91,12 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     private EditBox searchField;
     private Button retryButton;
 
-    private long lastSearchKeystroke = 0;
-    private String pendingSearchText = null;
+    private final DiscoverSearch discoverSearch = new DiscoverSearch(DiscoverState.get());
+    private HeldKeys heldKeys = new HeldKeys(Set.of());
 
-    private long lastClickTime = 0;
-    private int lastClickIndex = -1;
+    private final DoubleClick tileClicks = new DoubleClick();
+    private boolean uploadReady = false;
+    private int sourceRefreshIn = 0;
 
     private static boolean pendingCameraReopen = false;
     private static List<Path> pendingCameraImages = null;
@@ -114,22 +120,19 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     private int discoverTabX = -1, discoverTabW = 0;
     private int libraryTabX = -1, libraryTabW = 0;
 
-    private static final int DISCOVER_DEBOUNCE_MS = 650;
-    private static final int DISCOVER_MIN_QUERY = 2;
-    private String discoverPendingQuery = null;
-    private long discoverLastKeystroke = 0;
-    private String discoverQueued = null;
-
     private boolean previewExpanded = false;
+    private boolean previewPressed = false;
+    private double previewDragged = 0;
 
-    private static final int ACTION_NONE = -1;
+    private static final int ACTION_NONE = FocusRing.NONE;
     private static final int ACTION_LOAD = 0;
     private static final int ACTION_UPLOAD = 1;
     private static final int ACTION_CAMERA = 2;
     private static final int ACTION_PALETTE = 3;
+    private static final int ACTION_SCOPE = 4;
+    private static final int ACTION_COUNT = 5;
     private int actionFocus = ACTION_NONE;
-
-    private boolean suppressNextChar = true;
+    private GridState.Scope focusedScope = GridState.Scope.DISCOVER;
 
     public LibraryScreen(EditorJourney journey) {
         super(Component.literal("Schematicraft Library"));
@@ -160,13 +163,10 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         searchField.setHint(Component.literal("Type to filter..."));
         searchField.setValue(gridState.getSearchText());
         searchField.setResponder(text -> {
-            if (gridState.isDiscover()) {
-                discoverPendingQuery = text;
-                discoverLastKeystroke = System.currentTimeMillis();
-            } else {
-                pendingSearchText = text;
-                lastSearchKeystroke = System.currentTimeMillis();
-            }
+            if (!gridState.setSearchText(text)) return;
+            discoverSearch.edit(System.currentTimeMillis());
+            gridState.setViewHeight(gridViewHeight());
+            actionFocus = ACTION_NONE;
         });
         searchField.setHint(Component.literal(gridState.isDiscover()
                 ? "Search public schematics, Enter to search"
@@ -181,8 +181,9 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                 .bounds((this.width - retryW) / 2, 0, retryW, RETRY_H).build();
 
         if (LibraryState.get().needsLoad() && ModConfig.hasApiKey()) loadLibrary();
-        gridState.onLibraryUpdated();
-        recomputeMaxScroll();
+        gridState.setLayout(new RowLayout.Metrics(COLS, GRID_PADDING, tileSize, tileTotalH,
+                BUNDLE_HEADER_H, TILE_GAP), gridViewHeight());
+        refreshUploadReadiness();
 
         if (pendingCameraReopen) {
             pendingCameraReopen = false;
@@ -217,51 +218,63 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     public void tick() {
         super.tick();
 
-        long generation = ClientAccount.session().generation();
-        if (accountGeneration != generation) {
-            accountGeneration = generation;
-            previewExpanded = false;
-            lastPreparedSchematicId = null;
-            clearSearch();
-            gridState.setSelectedIndex(-1);
-        }
+        heldKeys.keepOnly(KeysHeldAtOpen::isDown);
+        if (--sourceRefreshIn <= 0) refreshUploadReadiness();
 
-        syncWithLibraryState();
-
-        if (gridState.isDiscover()) {
-            tickDiscover();
-        } else {
-            if (pendingSearchText != null
-                    && System.currentTimeMillis() - lastSearchKeystroke > SEARCH_DEBOUNCE_MS) {
-                gridState.setSearchText(pendingSearchText);
-                pendingSearchText = null;
-                recomputeMaxScroll();
-
-                if (gridState.getSchematicCount() > 0) {
-                    gridState.setSelectedIndex(0);
-                    gridState.setScrollOffset(0);
-                    ensureSelectedVisible();
-                }
-                actionFocus = ACTION_NONE;
-            }
-        }
-
+        if (LibraryState.get().needsLoad() && ModConfig.hasApiKey()) loadLibrary();
+        syncGrid();
+        if (gridState.isDiscover()) tickDiscover();
         gridState.tickStatus();
     }
 
-    private void syncWithLibraryState() {
-        LibraryState state = LibraryState.get();
-        if (state.needsLoad() && ModConfig.hasApiKey()) loadLibrary();
-        if (libraryRevision == state.revision()) return;
+    @Override
+    public void added() {
+        heldKeys = KeysHeldAtOpen.capture();
+    }
 
-        libraryRevision = state.revision();
-        gridState.onLibraryUpdated();
-        recomputeMaxScroll();
-        if (state.isLibraryLoading() || !announceLibrary) return;
+    private void refreshUploadReadiness() {
+        sourceRefreshIn = SOURCE_REFRESH_TICKS;
+        UploadSource source = journey.uploadSource();
+        uploadReady = source != null && source.isReady();
+    }
 
+    private int gridViewHeight() {
+        boolean coversTiles = visibleFailure() != null && gridState.getSchematicCount() > 0;
+        return coversTiles ? gridHeight - FAILURE_STRIP_H : gridHeight;
+    }
+
+    private boolean syncGrid() {
+        long generation = ClientAccount.session().generation();
+        LibraryState library = LibraryState.get();
+        DiscoverState discover = DiscoverState.get();
+        boolean accountChanged = accountGeneration != generation;
+        boolean libraryChanged = libraryRevision != library.revision();
+        boolean discoverChanged = discoverRevision != discover.revision();
+        if (!accountChanged && !libraryChanged && !discoverChanged) return false;
+
+        accountGeneration = generation;
+        libraryRevision = library.revision();
+        discoverRevision = discover.revision();
+        if (accountChanged) {
+            previewExpanded = false;
+            lastPreparedSchematicId = null;
+            showScopeText();
+        }
+
+        gridState.refresh();
+        gridState.setViewHeight(gridViewHeight());
+        if (gridState.isDiscover() && gridState.getSelectedIndex() < 0) {
+            gridState.setSelectedIndex(0);
+        }
+        if (libraryChanged) announceLibraryLoad(library);
+        return true;
+    }
+
+    private void announceLibraryLoad(LibraryState library) {
+        if (library.isLibraryLoading() || !announceLibrary) return;
         announceLibrary = false;
         if (gridState.isDiscover()) return;
-        if (state.isLibraryLoaded()) {
+        if (library.isLibraryLoaded()) {
             setStatus(gridState.getSchematicCount() + " schematics loaded",
                     GuiColors.SUCCESS, 3000);
         } else {
@@ -270,52 +283,18 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     }
 
     private void tickDiscover() {
-        DiscoverState discover = DiscoverState.get();
-
-        if (discover.needsLoad() && ModConfig.hasApiKey()) {
+        if (DiscoverState.get().needsLoad() && ModConfig.hasApiKey()) {
             fetchDiscover("", 1);
             return;
         }
-
-        if (discoverPendingQuery != null
-                && System.currentTimeMillis() - discoverLastKeystroke > DISCOVER_DEBOUNCE_MS) {
-            String q = discoverPendingQuery.trim();
-            discoverPendingQuery = null;
-            if (q.length() >= DISCOVER_MIN_QUERY || q.isEmpty()) {
-                submitDiscoverQuery(q);
-            }
-        }
-
-        if (!discover.isLoading()) {
-            if (discoverRevision != discover.revision()) {
-                discoverRevision = discover.revision();
-                gridState.rebuildDisplayList();
-                recomputeMaxScroll();
-                if (gridState.getSchematicCount() > 0 && gridState.getSelectedIndex() < 0) {
-                    gridState.setSelectedIndex(0);
-                }
-            }
-            if (discoverQueued != null) {
-                String q = discoverQueued;
-                discoverQueued = null;
-                submitDiscoverQuery(q);
-            }
-        }
+        String query = discoverSearch.nextRequest(
+                gridState.getSearchText(), System.currentTimeMillis());
+        if (query != null) fetchDiscover(query, 1);
     }
 
-    private void submitDiscoverQuery(String query) {
-        if (query.equals(DiscoverState.get().getQuery())
-                && DiscoverState.get().isLoaded()
-                && DiscoverState.get().getError() == null) {
-            return;
-        }
-        if (DiscoverState.get().isLoading()) {
-            discoverQueued = query;
-            return;
-        }
-        gridState.setSelectedIndex(-1);
-        gridState.setScrollOffset(0);
-        fetchDiscover(query, 1);
+    private void submitDiscoverSearch() {
+        discoverSearch.submit();
+        tickDiscover();
     }
 
     private void fetchDiscover(String query, int page) {
@@ -325,9 +304,11 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         long ticket = discover.beginFetch(query, page);
         long session = ClientAccount.session().generation();
         if (page <= 1) {
+            gridState.clearSelection();
             setStatus(query.isEmpty() ? "Loading popular schematics..." : "Searching...",
                     GuiColors.INFO, 0);
         }
+        syncGrid();
 
         String sort = query.isEmpty() ? "popular" : null;
 
@@ -339,6 +320,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                     }
                     if (!discover.addPage(ticket, result.results(), result.page(),
                             result.hasMore(), result.total())) return;
+                    if (!gridState.isDiscover()) return;
                     if (page <= 1) {
                         setStatus(result.total() + " public schematics",
                                 GuiColors.SUCCESS, 2500);
@@ -352,7 +334,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         String message = failure.kind() == ApiFailure.Kind.THROTTLED
                 ? "Too many searches, wait a moment" : failure.message();
         if (!DiscoverState.get().setError(ticket, message)) return;
-        gridState.clearStatus();
+        if (gridState.isDiscover()) gridState.clearStatus();
         SchematiCraftAPIWrapper.get().rejectInvalidKey(session, failure);
     }
 
@@ -377,7 +359,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         DiscoverState discover = DiscoverState.get();
         if (!gridState.isDiscover() || !discover.canLoadMore()) return;
 
-        if (gridState.getScrollOffset() >= maxScroll - tileTotalH) {
+        if (gridState.getScrollOffset() >= gridState.getMaxScroll() - tileTotalH) {
             fetchDiscover(discover.getQuery(), discover.getPage() + 1);
         }
     }
@@ -488,26 +470,34 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         }
         plusTabX = x;
         plusTabW = plusW;
+
+        if (actionFocus == ACTION_SCOPE) {
+            boolean onDiscover = focusedScope == GridState.Scope.DISCOVER;
+            drawBorder(graphics, onDiscover ? discoverTabX : libraryTabX, TAB_Y_OFFSET,
+                    onDiscover ? discoverTabW : libraryTabW, TAB_H, GuiColors.SELECTED);
+        }
     }
 
     private void switchScope(GridState.Scope scope) {
         if (gridState.getScope() == scope) return;
 
         gridState.setScope(scope);
+        gridState.setViewHeight(gridViewHeight());
         actionFocus = ACTION_NONE;
-        pendingSearchText = null;
-        discoverPendingQuery = null;
-        discoverQueued = null;
-        discoverRevision = -1;
+        tileClicks.reset();
         gridState.clearStatus();
-
-        if (searchField != null) {
-            searchField.setValue("");
-            searchField.setHint(Component.literal(scope == GridState.Scope.DISCOVER
-                    ? "Search public schematics, Enter to search"
-                    : "Type to filter..."));
+        showScopeText();
+        if (gridState.isDiscover() && gridState.getSelectedIndex() < 0) {
+            gridState.setSelectedIndex(0);
         }
-        recomputeMaxScroll();
+    }
+
+    private void showScopeText() {
+        if (searchField == null) return;
+        searchField.setValue(gridState.getSearchText());
+        searchField.setHint(Component.literal(gridState.isDiscover()
+                ? "Search public schematics, Enter to search"
+                : "Type to filter..."));
     }
 
     private int renderScopeTab(GuiGraphics graphics, int x, GridState.Scope scope,
@@ -541,45 +531,24 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         List<GridState.DisplayEntry> displayList = gridState.getDisplayList();
         int scrollOffset = gridState.getScrollOffset();
 
-        int y = gridTop - scrollOffset;
-        int col = 0;
-        int schematicIdx = 0;
-
-        for (GridState.DisplayEntry entry : displayList) {
-            if (entry instanceof GridState.BundleHeaderEntry header) {
-                if (col > 0) {
-                    y += tileTotalH + TILE_GAP;
-                    col = 0;
-                }
-                if (y + BUNDLE_HEADER_H > gridTop && y < gridBottom) {
-                    graphics.fill(GRID_PADDING, y + 2,
-                            this.width - GRID_PADDING - SCROLLBAR_W, y + 2 + TILE_NAME_H,
-                            GuiColors.BUNDLE_HEADER_DIM);
-                    String headerText = header.name() + " (" + header.count() + ")";
-                    graphics.drawString(this.font, headerText,
-                            GRID_PADDING + TAB_PAD_X, y + 4, GuiColors.BUNDLE_HEADER, false);
-                }
-                y += BUNDLE_HEADER_H + TILE_GAP;
-            } else if (entry instanceof GridState.SchematicTileEntry tile) {
-                int tileX = GRID_PADDING + col * (tileSize + TILE_GAP);
-                int tileY = y;
-
-                if (tileY + tileTotalH > gridTop && tileY < gridBottom) {
-                    renderTile(graphics, tile, tileX, tileY, schematicIdx, mouseX, mouseY);
-                }
-
-                col++;
-                if (col >= COLS) {
-                    col = 0;
-                    y += tileTotalH + TILE_GAP;
-                }
-                schematicIdx++;
+        for (RowLayout.Row row : gridState.getLayout()
+                .visible(scrollOffset, scrollOffset + gridHeight)) {
+            int y = gridTop - scrollOffset + row.top();
+            if (displayList.get(row.firstEntry()) instanceof GridState.BundleHeaderEntry header) {
+                graphics.fill(GRID_PADDING, y + 2,
+                        this.width - GRID_PADDING - SCROLLBAR_W, y + 2 + TILE_NAME_H,
+                        GuiColors.BUNDLE_HEADER_DIM);
+                graphics.drawString(this.font, header.name() + " (" + header.count() + ")",
+                        GRID_PADDING + TAB_PAD_X, y + 4, GuiColors.BUNDLE_HEADER, false);
+                continue;
+            }
+            for (int i = 0; i < row.tiles(); i++) {
+                renderTile(graphics,
+                        (GridState.SchematicTileEntry) displayList.get(row.firstEntry() + i),
+                        GRID_PADDING + i * (tileSize + TILE_GAP), y,
+                        row.firstTile() + i, mouseX, mouseY);
             }
         }
-
-        int contentHeight = y + (col > 0 ? tileTotalH + TILE_GAP : 0) - gridTop + scrollOffset;
-        maxScroll = Math.max(0, contentHeight - gridHeight);
-        gridState.clampScroll(maxScroll);
 
         String failure = visibleFailure();
         if (failure != null) {
@@ -656,7 +625,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
                             int x, int y, int schematicIdx, int mouseX, int mouseY) {
         SchematicEntry schematic = tile.schematic();
         boolean selected = schematicIdx == gridState.getSelectedIndex();
-        boolean hovered = isOver(mouseX, mouseY, x, y, tileSize, tileTotalH);
+        boolean hovered = getTileIndexAt(mouseX, mouseY) == schematicIdx;
 
         int bg = selected ? GuiColors.TILE_SELECTED_BG
                 : (hovered ? GuiColors.TILE_HOVER_BG : GuiColors.TILE_BG);
@@ -744,6 +713,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
 
         graphics.fill(sbX, gridTop, sbX + SCROLLBAR_W, gridBottom, GuiColors.SCROLLBAR_TRACK);
 
+        int maxScroll = gridState.getMaxScroll();
         if (maxScroll <= 0) return;
 
         int thumbHeight = Math.max(SCROLLBAR_THUMB_MIN_H,
@@ -868,7 +838,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
 
         int uploadBtnX = INFO_X + LOAD_BTN_W + BTN_GAP;
         UploadSource uploadSource = journey.uploadSource();
-        boolean uploadEnabled = uploadSource != null && uploadSource.isReady();
+        boolean uploadEnabled = uploadReady;
         int uploadBg = uploadEnabled ? GuiColors.BTN_UPLOAD_BG : GuiColors.BTN_BG;
         int uploadBorder = uploadEnabled ? GuiColors.BTN_UPLOAD_BORDER : GuiColors.BORDER_DARK;
         int uploadText = uploadEnabled ? GuiColors.BTN_UPLOAD_TEXT : GuiColors.TEXT_DISABLED;
@@ -927,7 +897,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             ), mouseX, mouseY);
         }
 
-        if (actionFocus != ACTION_NONE) {
+        if (actionFocus != ACTION_NONE && actionFocus != ACTION_SCOPE) {
             int ringX = switch (actionFocus) {
                 case ACTION_LOAD -> INFO_X;
                 case ACTION_UPLOAD -> uploadBtnX;
@@ -946,7 +916,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         int panelX = this.width - TARGET_INFO_MARGIN;
         boolean available = targetDevice.isAvailable();
         UploadSource source = journey.uploadSource();
-        boolean sourceReady = source != null && source.isReady();
+        boolean sourceReady = uploadReady;
 
         TargetCatalog.Entry entry = available
                 ? TargetCatalog.get(targetDevice.getType()) : null;
@@ -1085,7 +1055,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         lines.add(Component.literal("Uploads from"));
         if (source == null) {
             lines.add(Component.literal("\u00a78No source in this context"));
-        } else if (source.isReady()) {
+        } else if (uploadReady) {
             lines.add(Component.literal("\u00a7a\u2022 " + source.displayName()));
         } else {
             lines.add(Component.literal("\u00a7e" + source.displayName()));
@@ -1120,10 +1090,12 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         boolean ctrl = (modifiers & GLFW.GLFW_MOD_CONTROL) != 0;
         boolean shift = (modifiers & GLFW.GLFW_MOD_SHIFT) != 0;
+        if (heldKeys.ignoresPress(keyCode)) return true;
+        boolean gridWasOutdated = syncGrid();
 
         if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
             if (previewExpanded) {
-                previewExpanded = false;
+                closePreview();
                 return true;
             }
             if (actionFocus != ACTION_NONE) {
@@ -1137,11 +1109,15 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             this.onClose();
             return true;
         }
+        if (previewExpanded) return true;
 
         if (ctrl && keyCode == GLFW.GLFW_KEY_TAB) {
-            switchScope(GridState.Scope.MY_LIBRARY);
-            if (shift) gridState.prevBundle(); else gridState.nextBundle();
-            afterBundleChange();
+            if (gridState.isDiscover()) {
+                selectBundle(shift ? gridState.getPinnedBundles().size() - 1 : -1);
+            } else {
+                gridState.cycleBundle(shift ? -1 : 1);
+                actionFocus = ACTION_NONE;
+            }
             return true;
         }
         if (ctrl && keyCode >= GLFW.GLFW_KEY_1 && keyCode <= GLFW.GLFW_KEY_7) {
@@ -1169,6 +1145,12 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             return true;
         }
 
+        if (actionFocus == ACTION_SCOPE
+                && (keyCode == GLFW.GLFW_KEY_LEFT || keyCode == GLFW.GLFW_KEY_RIGHT)) {
+            focusedScope = keyCode == GLFW.GLFW_KEY_LEFT
+                    ? GridState.Scope.DISCOVER : GridState.Scope.MY_LIBRARY;
+            return true;
+        }
         if (keyCode == GLFW.GLFW_KEY_LEFT) {
             moveGrid(-1, 0);
             return true;
@@ -1185,45 +1167,20 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             moveGrid(0, 1);
             return true;
         }
-        if (keyCode == GLFW.GLFW_KEY_PAGE_UP) {
-            gridState.scroll(-gridHeight);
-            gridState.clampScroll(maxScroll);
+        if (keyCode == GLFW.GLFW_KEY_PAGE_UP || keyCode == GLFW.GLFW_KEY_PAGE_DOWN) {
+            gridState.pageSelection(keyCode == GLFW.GLFW_KEY_PAGE_UP ? -1 : 1);
+            afterGridMove();
             return true;
         }
-        if (keyCode == GLFW.GLFW_KEY_PAGE_DOWN) {
-            gridState.scroll(gridHeight);
-            gridState.clampScroll(maxScroll);
-            return true;
-        }
-        if (keyCode == GLFW.GLFW_KEY_HOME) {
-            if (gridState.getSchematicCount() > 0) {
-                gridState.setSelectedIndex(0);
-                ensureSelectedVisible();
-            }
-            return true;
-        }
-        if (keyCode == GLFW.GLFW_KEY_END) {
-            int count = gridState.getSchematicCount();
-            if (count > 0) {
-                gridState.setSelectedIndex(count - 1);
-                ensureSelectedVisible();
-            }
+        if (keyCode == GLFW.GLFW_KEY_HOME || keyCode == GLFW.GLFW_KEY_END) {
+            gridState.setSelectedIndex(keyCode == GLFW.GLFW_KEY_HOME
+                    ? 0 : gridState.getSchematicCount() - 1);
+            gridState.revealSelection();
+            afterGridMove();
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
-            if (gridState.isDiscover() && discoverPendingQuery != null) {
-                String q = discoverPendingQuery.trim();
-                discoverPendingQuery = null;
-                submitDiscoverQuery(q);
-                return true;
-            }
-            if (actionFocus != ACTION_NONE) {
-                activateFocusedAction();
-            } else if (visibleFailure() != null) {
-                retryFailedRequest();
-            } else {
-                loadSelectedSchematic();
-            }
+            if (!gridWasOutdated) activate();
             return true;
         }
 
@@ -1235,10 +1192,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
 
     @Override
     public boolean charTyped(char codePoint, int modifiers) {
-        if (suppressNextChar) {
-            suppressNextChar = false;
-            return true;
-        }
+        if (heldKeys.ignoresText() || previewExpanded) return true;
 
         if (searchField != null) {
             return searchField.charTyped(codePoint, modifiers);
@@ -1246,37 +1200,57 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         return super.charTyped(codePoint, modifiers);
     }
 
+    @Override
+    public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
+        heldKeys.release(keyCode);
+        return super.keyReleased(keyCode, scanCode, modifiers);
+    }
+
+    private void activate() {
+        if (actionFocus != ACTION_NONE) {
+            activateFocusedAction();
+        } else if (gridState.isDiscover()) {
+            switch (discoverSearch.enter(gridState.getSearchText())) {
+                case SUBMIT -> submitDiscoverSearch();
+                case RETRY -> retryFailedRequest();
+                case LOAD -> loadSelectedSchematic();
+                case WAIT -> { }
+            }
+        } else if (visibleFailure() != null) {
+            retryFailedRequest();
+        } else {
+            loadSelectedSchematic();
+        }
+    }
+
     private void clearSearch() {
         searchField.setValue("");
-        gridState.setSearchText("");
-        pendingSearchText = null;
-        recomputeMaxScroll();
-        if (gridState.getSchematicCount() > 0) {
-            gridState.setSelectedIndex(0);
-            ensureSelectedVisible();
-        }
+        if (gridState.isDiscover()) submitDiscoverSearch();
     }
 
     private void moveGrid(int dx, int dy) {
-        actionFocus = ACTION_NONE;
-        gridState.moveSelection(COLS, dx, dy);
-        ensureSelectedVisible();
+        gridState.moveSelection(dx, dy);
+        afterGridMove();
     }
 
-    private void afterBundleChange() {
-        recomputeMaxScroll();
+    private void afterGridMove() {
         actionFocus = ACTION_NONE;
-        if (gridState.getSchematicCount() > 0) {
-            gridState.setSelectedIndex(0);
-            gridState.setScrollOffset(0);
-            ensureSelectedVisible();
-        }
+        maybeLoadMoreDiscover();
     }
 
     private void cycleActionFocus(int direction) {
-        actionFocus += direction;
-        if (actionFocus < ACTION_NONE) actionFocus = ACTION_PALETTE;
-        if (actionFocus > ACTION_PALETTE) actionFocus = ACTION_NONE;
+        actionFocus = FocusRing.next(actionFocus, direction, ACTION_COUNT, this::isActionEnabled);
+        focusedScope = gridState.getScope();
+    }
+
+    private boolean isActionEnabled(int action) {
+        boolean hasSelection = gridState.getSelectedSchematic() != null;
+        return switch (action) {
+            case ACTION_LOAD -> hasSelection && targetDevice.isAvailable();
+            case ACTION_UPLOAD -> uploadReady;
+            case ACTION_CAMERA, ACTION_PALETTE -> hasSelection;
+            default -> true;
+        };
     }
 
     private void activateFocusedAction() {
@@ -1285,16 +1259,27 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             case ACTION_UPLOAD -> openUploadScreen();
             case ACTION_CAMERA -> enterCameraMode();
             case ACTION_PALETTE -> openPaletteScreen();
+            case ACTION_SCOPE -> {
+                switchScope(focusedScope);
+                actionFocus = ACTION_NONE;
+            }
             default -> { }
         }
+    }
+
+    private void closePreview() {
+        previewExpanded = false;
+        previewPressed = false;
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (previewExpanded) {
-            previewExpanded = false;
+            previewPressed = true;
+            previewDragged = 0;
             return true;
         }
+        if (syncGrid()) return true;
 
         if (mouseY < TAB_BAR_H) {
             handleTabBarClick(mouseX, mouseY, button);
@@ -1310,15 +1295,9 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
             int tileIdx = getTileIndexAt(mouseX, mouseY);
             if (tileIdx >= 0 && button == 0) {
                 actionFocus = ACTION_NONE;
-                long now = System.currentTimeMillis();
-                if (tileIdx == lastClickIndex && now - lastClickTime < DOUBLE_CLICK_MS) {
-                    gridState.setSelectedIndex(tileIdx);
+                gridState.setSelectedIndex(tileIdx);
+                if (tileClicks.click(gridState.keyAt(tileIdx), System.currentTimeMillis())) {
                     loadSelectedSchematic();
-                    lastClickTime = 0;
-                } else {
-                    gridState.setSelectedIndex(tileIdx);
-                    lastClickTime = now;
-                    lastClickIndex = tileIdx;
                 }
                 return true;
             }
@@ -1342,7 +1321,6 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
         if (mouseY >= gridTop && mouseY < gridBottom) {
             int scrollAmount = (int) (-scrollY * (tileTotalH + TILE_GAP));
             gridState.scroll(scrollAmount);
-            gridState.clampScroll(maxScroll);
             maybeLoadMoreDiscover();
             return true;
         }
@@ -1353,11 +1331,22 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     public boolean mouseDragged(double mouseX, double mouseY, int button,
                                  double dragX, double dragY) {
         if (previewExpanded && button == 0) {
+            previewDragged += Math.abs(dragX) + Math.abs(dragY);
             com.schematicraft.lib.client.preview.SchematicPreviewRenderer.get()
                     .drag((float) dragX, (float) dragY);
             return true;
         }
         return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (previewExpanded) {
+            if (previewPressed && previewDragged < DRAG_THRESHOLD) closePreview();
+            previewPressed = false;
+            return true;
+        }
+        return super.mouseReleased(mouseX, mouseY, button);
     }
 
     private void loadLibrary() {
@@ -1657,9 +1646,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
 
     private void selectBundle(int index) {
         switchScope(GridState.Scope.MY_LIBRARY);
-        gridState.setActiveBundleIndex(index);
+        gridState.openBundle(index);
         actionFocus = ACTION_NONE;
-        recomputeMaxScroll();
     }
 
     private void handleBottomBarClick(double mouseX, double mouseY, int button) {
@@ -1698,109 +1686,16 @@ public class LibraryScreen extends Screen implements SchematicraftScreen {
     }
 
     private int getTileIndexAt(double mouseX, double mouseY) {
-        int scrollOffset = gridState.getScrollOffset();
-        List<GridState.DisplayEntry> displayList = gridState.getDisplayList();
-
-        int y = gridTop - scrollOffset;
-        int col = 0;
-        int schematicIdx = 0;
-
-        for (GridState.DisplayEntry entry : displayList) {
-            if (entry instanceof GridState.BundleHeaderEntry) {
-                if (col > 0) {
-                    y += tileTotalH + TILE_GAP;
-                    col = 0;
-                }
-                y += BUNDLE_HEADER_H + TILE_GAP;
-            } else if (entry instanceof GridState.SchematicTileEntry) {
-                int tileX = GRID_PADDING + col * (tileSize + TILE_GAP);
-                int tileY = y;
-
-                if (mouseX >= tileX && mouseX < tileX + tileSize
-                        && mouseY >= tileY && mouseY < tileY + tileTotalH) {
-                    return schematicIdx;
-                }
-
-                col++;
-                if (col >= COLS) {
-                    col = 0;
-                    y += tileTotalH + TILE_GAP;
-                }
-                schematicIdx++;
-            }
-        }
-        return -1;
-    }
-
-    private void ensureSelectedVisible() {
-        int idx = gridState.getSelectedIndex();
-        if (idx < 0) return;
-
-        List<GridState.DisplayEntry> displayList = gridState.getDisplayList();
-        int y = 0;
-        int col = 0;
-        int schematicIdx = 0;
-        int tileY = 0;
-
-        for (GridState.DisplayEntry entry : displayList) {
-            if (entry instanceof GridState.BundleHeaderEntry) {
-                if (col > 0) {
-                    y += tileTotalH + TILE_GAP;
-                    col = 0;
-                }
-                y += BUNDLE_HEADER_H + TILE_GAP;
-            } else if (entry instanceof GridState.SchematicTileEntry) {
-                if (schematicIdx == idx) {
-                    tileY = y;
-                    break;
-                }
-                col++;
-                if (col >= COLS) {
-                    col = 0;
-                    y += tileTotalH + TILE_GAP;
-                }
-                schematicIdx++;
-            }
-        }
-
-        int scrollOffset = gridState.getScrollOffset();
-
-        if (tileY < scrollOffset) {
-            gridState.setScrollOffset(tileY);
-        } else if (tileY + tileTotalH > scrollOffset + gridHeight) {
-            gridState.setScrollOffset(tileY + tileTotalH - gridHeight);
-        }
-        gridState.clampScroll(maxScroll);
-    }
-
-    private void recomputeMaxScroll() {
-        List<GridState.DisplayEntry> displayList = gridState.getDisplayList();
-        int y = 0;
-        int col = 0;
-        for (GridState.DisplayEntry entry : displayList) {
-            if (entry instanceof GridState.BundleHeaderEntry) {
-                if (col > 0) {
-                    y += tileTotalH + TILE_GAP;
-                    col = 0;
-                }
-                y += BUNDLE_HEADER_H + TILE_GAP;
-            } else {
-                col++;
-                if (col >= COLS) {
-                    col = 0;
-                    y += tileTotalH + TILE_GAP;
-                }
-            }
-        }
-        if (col > 0) y += tileTotalH + TILE_GAP;
-        maxScroll = Math.max(0, y - gridHeight);
-        gridState.clampScroll(maxScroll);
+        if (mouseY < gridTop || mouseY >= gridTop + gridViewHeight()) return -1;
+        return gridState.getLayout().tileAt((int) mouseX,
+                (int) mouseY - gridTop + gridState.getScrollOffset());
     }
 
     private String lastPreparedSchematicId = null;
 
     private void togglePreviewExpand() {
         previewExpanded = !previewExpanded;
+        previewPressed = false;
         if (previewExpanded) {
             com.schematicraft.lib.client.preview.SchematicPreviewRenderer.get().resetView();
         }
