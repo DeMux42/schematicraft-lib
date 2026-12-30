@@ -85,13 +85,13 @@ public final class IngameDownload {
             this.bytes = bytes;
             this.limit = limit;
         }
+    }
 
-        private static String formatBytes(long bytes) {
-            if (bytes >= 1024L * 1024L) {
-                return String.format("%.1f MB", bytes / (1024.0 * 1024.0));
-            }
-            return Math.max(1L, bytes / 1024L) + " KB";
+    public static String formatBytes(long bytes) {
+        if (bytes >= 1024L * 1024L) {
+            return String.format("%.1f MB", bytes / (1024.0 * 1024.0));
         }
+        return Math.max(1L, bytes / 1024L) + " KB";
     }
 
     public static Payload readPayload(Path file, @Nullable String downloadId, long maxBytes)

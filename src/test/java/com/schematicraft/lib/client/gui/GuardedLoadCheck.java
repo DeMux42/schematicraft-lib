@@ -23,6 +23,7 @@ import java.util.function.BooleanSupplier;
 public final class GuardedLoadCheck {
     private static final Checks CHECKS = new Checks("GuardedLoadCheck");
     private static final int HARD_LIMIT = 500_000;
+    private static final int BOX_LIMIT = 512_000;
     private static final IngameDownload.Payload PAYLOAD =
             new IngameDownload.Payload("d1", new byte[] {1});
     private static final IngameDownload.Loss LOSS =
@@ -52,7 +53,10 @@ public final class GuardedLoadCheck {
         private Runnable loadAnyway;
 
         @Override public String blocker() { return blocker; }
-        @Override public LoadLimits limits() { return new LoadLimits(100_000, HARD_LIMIT, 8); }
+        @Override public LoadLimits limits() { 
+            return new LoadLimits(100_000, HARD_LIMIT,
+                    BOX_LIMIT * LoadLimits.BYTES_PER_CELL, 8);
+        }
         @Override public String targetName() { return "Table"; }
         @Override public CompletableFuture<IngameDownload.Payload> download(
                 GuardedLoad.Request request, boolean confirm) {
@@ -83,7 +87,11 @@ public final class GuardedLoadCheck {
         }
 
         private void start(String paletteId, int blockCount) {
-            load.start(new GuardedLoad.Request("s1", "Castle", blockCount, paletteId));
+            start(paletteId, blockCount, 0);
+        }
+
+        private void start(String paletteId, int blockCount, long boxCells) {
+            load.start(new GuardedLoad.Request("s1", "Castle", blockCount, boxCells, paletteId));
         }
 
         private void answer(int index) {
@@ -104,6 +112,7 @@ public final class GuardedLoadCheck {
     public static void main(String[] args) {
         for (String paletteId : new String[] {null, "p1"}) {
             knownCountStopsBeforeTheRequest(paletteId);
+            knownBoxStopsBeforeTheRequest(paletteId);
             blockedTargetSendsNothing(paletteId);
             repeatedActivationLoadsOnce(paletteId);
             leavingDropsTheAnswer(paletteId);
@@ -134,6 +143,20 @@ public final class GuardedLoadCheck {
         Bench unknown = new Bench();
         unknown.start(paletteId, 0);
         CHECKS.eq("an unknown count is asked for", 1, unknown.sent.size());
+    }
+
+    private static void knownBoxStopsBeforeTheRequest(String paletteId) {
+        Bench bench = new Bench();
+        bench.start(paletteId, 1_024, 100L * 60 * 100);
+        CHECKS.eq("a mostly empty box over the cap sends nothing", List.of(), bench.sent);
+        CHECKS.eq("the box says why",
+                List.of("Too big for Table: 2.3 MB (limit 2.0 MB)"), bench.events);
+        bench.start(paletteId, 1_024, BOX_LIMIT + 1);
+        CHECKS.eq("one cell over sends nothing", List.of(), bench.sent);
+        bench.start(paletteId, 1_024, BOX_LIMIT);
+        CHECKS.eq("a box at the cap is asked for", 1, bench.sent.size());
+        CHECKS.eq("without a box limit any box is asked for", null,
+                LoadLimits.UNLIMITED.refusal(1_024, Long.MAX_VALUE, "Table"));
     }
 
     private static void blockedTargetSendsNothing(String paletteId) {

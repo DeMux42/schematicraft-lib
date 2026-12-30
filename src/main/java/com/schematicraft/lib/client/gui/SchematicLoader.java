@@ -57,7 +57,7 @@ final class SchematicLoader
                                                @Nullable String paletteId) {
         return new GuardedLoad.Request(schematic.id(),
                 schematic.title() != null ? schematic.title() : "schematic",
-                schematic.blockCount(), paletteId);
+                schematic.blockCount(), schematic.boxCells(), paletteId);
     }
 
     @Nullable

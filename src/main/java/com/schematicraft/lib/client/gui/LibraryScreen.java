@@ -722,8 +722,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
 
         String name = titleOf(schematic);
         LoadLimits tileLimits = getLoadLimits(targetDevice);
-        boolean tileTooBig = schematic.hasBlockCount()
-                && tileLimits.exceedsHard(schematic.blockCount());
+        boolean tileTooBig = tileLimits.isTooBig(schematic.blockCount(), schematic.boxCells());
         boolean tileOverSoft = schematic.hasBlockCount()
                 && tileLimits.exceedsSoft(schematic.blockCount());
         if (schematic.hasBlockCount()) {
@@ -759,7 +758,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
             if (schematic.hasBlockCount()) {
                 LoadLimits limits = getLoadLimits(targetDevice);
                 int count = schematic.blockCount();
-                if (limits.exceedsHard(count)) {
+                if (limits.isTooBig(count, schematic.boxCells())) {
                     tooltip.add(Component.literal("\u00a7c" + formatCount(count)
                             + " blocks, too big for " + targetDevice.getDisplayName()));
                 } else if (limits.exceedsSoft(count)) {
@@ -867,7 +866,7 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
 
     private int detailsColor(SchematicEntry selected) {
         LoadLimits limits = getLoadLimits(targetDevice);
-        if (limits.exceedsHard(selected.blockCount())) return GuiColors.ERROR;
+        if (limits.isTooBig(selected.blockCount(), selected.boxCells())) return GuiColors.ERROR;
         return limits.exceedsSoft(selected.blockCount()) ? GuiColors.WARNING : GuiColors.TILE_NAME;
     }
 
@@ -1340,8 +1339,8 @@ public class LibraryScreen extends Screen implements SchematicraftScreen, Schema
     private String visibleLoadRefusal(@Nullable SchematicEntry selected) {
         if (loadBlocker != null) return loadBlocker;
         if (selected == null) return Words.SELECT_FIRST;
-        return getLoadLimits(targetDevice)
-                .refusal(selected.blockCount(), targetDevice.getDisplayName());
+        return getLoadLimits(targetDevice).refusal(selected.blockCount(), selected.boxCells(),
+                targetDevice.getDisplayName());
     }
 
     private void loadSelectedSchematic() {

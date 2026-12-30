@@ -10,7 +10,7 @@ import java.util.function.BooleanSupplier;
 
 public final class GuardedLoad<D, R> {
     public record Request(String schematicId, String title, int blockCount,
-                          @Nullable String paletteId) {}
+                          long boxCells, @Nullable String paletteId) {}
 
     public interface Host<D, R> {
         @Nullable String blocker();
@@ -51,7 +51,8 @@ public final class GuardedLoad<D, R> {
     public String refusal(Request request) {
         String blocker = host.blocker();
         return blocker != null ? blocker
-                : host.limits().refusal(request.blockCount(), host.targetName());
+                : host.limits().refusal(request.blockCount(), request.boxCells(),
+                        host.targetName());
     }
 
     public void start(Request request) {

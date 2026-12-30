@@ -28,6 +28,10 @@ public record SchematicEntry(
         return width > 0 && height > 0 && length > 0;
     }
 
+    public long boxCells() {
+        return (long) width * height * length;
+    }
+
     public String dimensionsLabel() {
         return hasDimensions() ? width + "x" + height + "x" + length : null;
     }
